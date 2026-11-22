@@ -1,0 +1,41 @@
+# Obenseuer Auto Consume
+
+A BepInEx 6 mod for Obenseuer that uses food, drinks, coffee, hygiene items, cigarettes and an empty bottle for you when a need reaches the limit you set.
+
+## What it does
+
+- Checks your needs every 2 seconds (automatic mode, on by default) or when you press **Shift + F9**.
+- Takes the best matching item from your **inventory and backpack** and uses it exactly as if you had clicked it.
+- Needs and their default limits (they match the bars in the HUD):
+
+| Need | Default | Uses |
+|---|---|---|
+| Satiety | at 50 or below | food |
+| Hydration | at 50 or below | drinks |
+| Rest | at 25 or below | coffee and similar |
+| Cleanliness | at 50 or below | hygiene items |
+| Toilet reserve | at 15 or below | pees into an empty bottle (waits if someone can see you) |
+| Alcohol, smoking, mushroom craving | at 90 or above | the matching item |
+
+- **Which item first** (changeable in game): the one that spoils first, the one that makes you happiest, or the one that makes you feel worst.
+- **Stolen goods:** used by default (`UseStolenItems`); turn it off to leave them alone. Using them in front of a witness is a crime, so they are only used while nobody sees you (`StolenOnlyWhenUnwitnessed`).
+- **Safety:** never beer for hunger or a cigarette for tiredness, never sleeping pills, laxatives or radioactive items. Items that take health or cause bleeding are only used while you also carry something that gives health (can be switched off). It will not eat or drink something that would push you into an urgent toilet need.
+- It pauses while a menu is open, while you sleep and while an item animation plays.
+
+## Settings in game
+
+Open the inventory: the **Auto Consume** button is at the bottom left. The panel has the automatic switch, the item order, a switch and a limit slider for every need (a mark on the slider shows where the bar is now) and a **Check now** button.
+
+Everything is also in `BepInEx/config/JuanBerta.Obenseuer.AutoConsume.cfg` (hotkey, check interval, notifications, panel on/off).
+
+## Not included
+
+Bowel (the game has no bottle option for it) and the gambling craving.
+
+## Install
+
+Extract into the Obenseuer folder (BepInEx 6 be.697 or newer). The DLL goes to `BepInEx/plugins/Obenseuer-AutoConsume/`. The mod does not change your saves; remove the DLL to uninstall.
+
+## Build
+
+`dotnet build -c Release` (set `/p:ObenseuerDir=...` if the game isn't in the default Steam folder).

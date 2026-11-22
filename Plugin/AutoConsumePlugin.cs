@@ -1,0 +1,522 @@
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+using BepInEx;
+using BepInEx.Configuration;
+using BepInEx.Unity.Mono;
+using BepInEx.Unity.Mono.Configuration;
+using HarmonyLib;
+using OS.Items;
+using UnityEngine;
+
+[assembly: AssemblyTitle("Obenseuer-AutoConsume")]
+[assembly: AssemblyDescription("Uses food, drinks, cigarettes, hygiene items and a bottle for you when a need passes its limit.")]
+[assembly: AssemblyCompany("JuanBerta")]
+[assembly: AssemblyProduct("Obenseuer Auto Consume")]
+[assembly: AssemblyVersion("1.0.1.0")]
+[assembly: AssemblyFileVersion("1.0.1.0")]
+
+namespace AutoConsumeMod
+{
+	public enum PickMode
+	{
+		SoonestToSpoil,
+		Happiest,
+		Unhappiest
+	}
+
+	/// <summary>
+	/// Auto Consume: when a need passes the limit you set, use the best matching item from the inventory or backpack,
+	/// the way you would by clicking it. Which item is "best" is a setting you can change in the inventory screen:
+	/// the one that spoils first, the one that makes you happiest, or the one that makes you feel worst.
+	/// Items that hurt (take health, cause bleeding) are only used while the inventory also holds something that heals.
+	/// </summary>
+	[BepInPlugin("JuanBerta.Obenseuer.AutoConsume", "Auto Consume", "1.0.1")]
+	public class AutoConsumePlugin : BaseUnityPlugin
+	{
+		internal sealed class Need
+		{
+			public string Id, Label;
+			public ConfigEntry<bool> On;
+			public ConfigEntry<float> Limit;
+			public bool Craving;                         // true: the need is bad when the value is HIGH (cravings); false: bad when it is LOW, like the HUD bars
+			public Func<PlayerStats, float> Value;       // the number shown in the game's HUD for it
+		}
+
+		internal static ConfigEntry<bool> AutoOn, HarmfulIfHealing, UseStolen, StolenUnwitnessed, Notify, ShowPanel;
+		internal static ConfigEntry<KeyboardShortcut> Hotkey;
+		internal static ConfigEntry<PickMode> Mode;
+		internal static ConfigEntry<float> Interval;
+		internal static readonly List<Need> Needs = new List<Need>();
+		internal static AutoConsumePlugin Instance;
+
+		private float nextCheck;
+		private bool burst;
+		private float nextBurst;
+		private Func<SlotController, ItemData> slotItemData;
+
+		private void Awake()
+		{
+			Instance = this;
+			AutoOn = Config.Bind("General", "AutoConsume", true, "Check your needs on its own every few seconds. Off = only the hotkey uses items.");
+			Hotkey = Config.Bind("General", "Hotkey", new KeyboardShortcut(KeyCode.F9, KeyCode.LeftShift), "Check your needs right now and keep going until every need over its limit is served (or nothing suitable is left).");
+			Mode = Config.Bind("General", "Pick", PickMode.SoonestToSpoil, "Which suitable item is used first. SoonestToSpoil, Happiest (the one that lifts your mood most) or Unhappiest (the one that makes you feel worst). Also changeable in the inventory screen.");
+			Interval = Config.Bind("General", "CheckEverySeconds", 2f, new ConfigDescription("How often the automatic check runs.", new AcceptableValueRange<float>(0.5f, 30f)));
+			HarmfulIfHealing = Config.Bind("Safety", "HarmfulIfHealingAvailable", true, "Items that take health or cause bleeding are only used when the inventory or backpack also holds an item that gives health. Off = they are never used.");
+			UseStolen = Config.Bind("Safety", "UseStolenItems", true, "Use items that belong to somebody else (stolen goods in your inventory or backpack). Off = they are never used.");
+			StolenUnwitnessed = Config.Bind("Safety", "StolenOnlyWhenUnwitnessed", true, "Using stolen goods in front of a witness is a crime, so stolen items are only used while nobody can see you. Off = they are used even when seen.");
+			Notify = Config.Bind("General", "Notifications", true, "Show a notification for each item used.");
+			ShowPanel = Config.Bind("General", "InventoryPanel", true, "Show the Auto Consume settings panel while the inventory is open.");
+
+			// The numbers match the HUD bars (higher = better), so "limit 50" means "when the bar drops to 50".
+			AddNeed("Hunger", "Satiety (food)", 50f, false, st => 100f - st.hungerAndThirst.Hunger);
+			AddNeed("Thirst", "Hydration (drinks)", 50f, false, st => 100f - st.hungerAndThirst.Thirst);
+			AddNeed("Tiredness", "Rest (coffee and the like)", 25f, false, st => 100f - st.tiredness.currentStatus);
+			AddNeed("Hygiene", "Cleanliness (hygiene items)", 50f, false, st => st.hygiene.Hygiene);
+			AddNeed("Bladder", "Toilet reserve (into a bottle)", 15f, false, st => 100f - st.hungerAndThirst.Bladder);
+			AddNeed("Alcohol", "Alcohol craving", 90f, true, st => st.addictions.AlcoholNeed);
+			AddNeed("Smoking", "Smoking craving", 90f, true, st => st.addictions.SmokingNeed);
+			AddNeed("Mushrooms", "Mushroom craving", 90f, true, st => st.addictions.MushroomNeed);
+
+			MethodInfo m = AccessTools.Method(typeof(Inventory), "GetSlotItemData");
+			if (m != null) slotItemData = (Func<SlotController, ItemData>)Delegate.CreateDelegate(typeof(Func<SlotController, ItemData>), m);
+			else Logger.LogWarning("Inventory.GetSlotItemData not found: items cannot be listed.");
+			Logger.LogInfo("Auto Consume loaded.");
+		}
+
+		private void AddNeed(string id, string label, float limit, bool craving, Func<PlayerStats, float> value)
+		{
+			var n = new Need { Id = id, Label = label, Craving = craving, Value = value };
+			n.On = Config.Bind("Needs", id + "Enabled", true, "Serve this need automatically.");
+			string d = craving ? "Use something when the craving reaches this value (0-100)." : "Use something when the bar shown in the HUD drops to this value or below (0-100).";
+			n.Limit = Config.Bind("Needs", id + (craving ? "UseAbove" : "UseBelow"), limit, new ConfigDescription(d, new AcceptableValueRange<float>(0f, 100f)));
+			Needs.Add(n);
+		}
+
+		// ---- when to run -------------------------------------------------------------------------------------------
+
+		private bool CanRun()
+		{
+			try
+			{
+				if (PlayerStats.instance == null || Inventory.instance == null || ItemInfo.instance == null) return false;
+				if (PlayerStats.instance.StatsProgressDisabled || Time.timeScale <= 0f) return false;
+				if (WaitingController.instance != null && WaitingController.instance.IsSleeping) return false;
+				if (GameUIController.instance != null && GameUIController.instance.IsAnyMenuOpen()) return false;
+				if (PlayerCameraAnimations.ItemAnimationPlaying) return false;
+				return true;
+			}
+			catch (Exception) { return false; }
+		}
+
+		private void Update()
+		{
+			if (Hotkey.Value.IsDown()) { burst = true; nextBurst = 0f; }
+			if (burst)
+			{
+				if (Time.unscaledTime < nextBurst || !CanRun()) return;
+				nextBurst = Time.unscaledTime + 0.8f;
+				if (!RunOnce()) { burst = false; LogStatus(); }
+				return;
+			}
+			if (!AutoOn.Value || Time.unscaledTime < nextCheck) return;
+			nextCheck = Time.unscaledTime + Interval.Value;
+			if (!CanRun()) return;
+			RunOnce();
+		}
+
+		// ---- one check ---------------------------------------------------------------------------------------------
+
+		private sealed class Cand
+		{
+			public ItemData Data;
+			public ItemConsumable Consumable;
+			public Item Used;
+			public float Left;      // hours until it spoils (bigger = lasts)
+			public float Mental;    // game's mood number: lower = happier
+			public int Value;
+		}
+
+		/// <summary>Uses one item (or relieves the bladder). False when nothing was needed or nothing suitable exists.</summary>
+		private bool RunOnce()
+		{
+			try
+			{
+				PlayerStats ps = PlayerStats.instance;
+				List<ItemData> items = null;
+				bool? healing = null;
+				foreach (Need n in Needs)
+				{
+					if (!n.On.Value) continue;
+					if (!Triggered(n, ps)) continue;
+					if (n.Id == "Bladder") { if (RelieveBladder()) return true; continue; }
+					if (items == null) items = ListItems();
+					if (healing == null) healing = HealingAvailable(items);
+					Cand best = FindBest(items, n, healing.Value);
+					if (best == null) continue;
+					Use(best, n);
+					return true;
+				}
+			}
+			catch (Exception e) { Logger.LogWarning("Auto Consume: " + e.Message); }
+			return false;
+		}
+
+		internal static bool Triggered(Need n, PlayerStats ps)
+		{
+			float v = n.Value(ps);
+			return n.Craving ? v >= n.Limit.Value : v <= n.Limit.Value;
+		}
+
+		private List<ItemData> ListItems()
+		{
+			var list = new List<ItemData>();
+			if (slotItemData == null) return list;
+			foreach (SlotController sc in Inventory.instance.AllSlots(false, true))
+			{
+				if (sc == null) continue;
+				ItemData d = slotItemData(sc);
+				if (d != null && d.amount > 0) list.Add(d);
+			}
+			return list;
+		}
+
+		// Witness check, once per frame (it is asked for every item).
+		private static int seenFrame = -1; private static bool seen;
+		private static bool Seen()
+		{
+			if (seenFrame != Time.frameCount) { seenFrame = Time.frameCount; try { seen = Witness.IsWitnessed(); } catch (Exception) { seen = false; } }
+			return seen;
+		}
+
+		private static ItemConsumable ConsumableOf(ItemData d, out Item used, out object[] usedMeta)
+		{
+			used = null; usedMeta = null;
+			if (d == null || !d.IsInSlot || !ItemMetaUtilities.AllowsUse(d.meta)) return null;
+			if (d.owner > 1 && (!UseStolen.Value || (StolenUnwitnessed.Value && Seen()))) return null;   // somebody else's (stolen goods)
+			used = d.GetUsedItem(out usedMeta, out ItemLiquidData _);
+			if (used == null || used.Actions == null || used.Actions.Length == 0) return null;
+			ItemConsumable c = used.FirstAction as ItemConsumable;
+			if (c == null) return null;
+			c.meta = usedMeta;
+			string why;
+			if (!c.CanUse(d, out why)) return null;
+			return c;
+		}
+
+		private static bool Harmful(ItemConsumable c)
+		{
+			return !c.IsHarmless();
+		}
+
+		private bool HealingAvailable(List<ItemData> items)
+		{
+			foreach (ItemData d in items)
+			{
+				Item used; object[] meta;
+				ItemConsumable c = ConsumableOf(d, out used, out meta);
+				if (c == null) continue;
+				if (c.GetHealth() > 0f && c.Bleeding <= 0f && c.SpecialEffectName != ItemConsumable.SpecialEffect.Radiation) return true;
+			}
+			return false;
+		}
+
+		private static bool ServesNeed(ItemConsumable c, string need)
+		{
+			switch (need)
+			{
+				case "Hunger": return c.GetFood() > 0f;
+				case "Thirst": return c.GetDrink() > 0f;
+				case "Tiredness": return c.Tiredness < 0f;
+				case "Hygiene": return c.GetHygiene() > 0f;
+				case "Alcohol": return c.GetAlcohol() > 0f;
+				case "Smoking": return c.GetNicotine() > 0f;
+				case "Mushrooms": return c.GetHigh() > 0f || c.GetHighOrangeNormal() > 0f;
+				default: return false;
+			}
+		}
+
+		private static bool IsSubstance(ItemConsumable c)
+		{
+			return c.Intoxication != 0f || c.High != 0f || c.HighOrange != 0f || c.HighOrangeBad != 0f || c.SMV > 0f || c.SMVProgressionRate > 0f
+				|| c.Nicotine != 0f || c.AlcoholAddiction != 0f || c.MushroomAddiction != 0f || c.SmokingAddiction != 0f;
+		}
+
+		private Cand FindBest(List<ItemData> items, Need need, bool healingAround)
+		{
+			bool addiction = need.Id == "Alcohol" || need.Id == "Smoking" || need.Id == "Mushrooms";
+			PlayerStats ps = PlayerStats.instance;
+			Cand best = null;
+			foreach (ItemData d in items)
+			{
+				Item used; object[] meta;
+				ItemConsumable c = ConsumableOf(d, out used, out meta);
+				if (c == null || !ServesNeed(c, need.Id)) continue;
+				if (c.Type == ItemConsumable.ConsumableType.Container || c.Type == ItemConsumable.ConsumableType.Slaughter) continue;
+				if (c.SpecialEffectName == ItemConsumable.SpecialEffect.SleepingPills || c.SpecialEffectName == ItemConsumable.SpecialEffect.Laxative || c.SpecialEffectName == ItemConsumable.SpecialEffect.Radiation) continue;
+				if (!addiction && IsSubstance(c)) continue;                  // no beer for hunger, no cigarette for tiredness
+				if (Harmful(c) && !(HarmfulIfHealing.Value && healingAround)) continue;
+				if (need.Id == "Hunger" || need.Id == "Thirst")
+				{
+					float after = ps.hungerAndThirst.GetToiletNeedAfter(c);   // do not eat yourself into the toilet
+					if (after > 90f && after > Math.Max(ps.hungerAndThirst.Bladder, ps.hungerAndThirst.Bowel)) continue;
+				}
+				ItemPerishabledata p = meta != null ? ItemMetaUtilities.GetMetaOfType<ItemPerishabledata>(meta) : null;
+				var cand = new Cand
+				{
+					Data = d, Consumable = c, Used = used, Value = used.Value,
+					Left = p == null ? float.MaxValue : p.integrity / Mathf.Max(0.0001f, p.integrityLossPerHour),
+					Mental = c.GetMentalHealt(used.ID, p)
+				};
+				if (best == null || Better(cand, best)) best = cand;
+			}
+			return best;
+		}
+
+		private static bool Better(Cand a, Cand b)
+		{
+			switch (Mode.Value)
+			{
+				case PickMode.Happiest:
+					if (Math.Abs(a.Mental - b.Mental) > 0.001f) return a.Mental < b.Mental;
+					break;
+				case PickMode.Unhappiest:
+					if (Math.Abs(a.Mental - b.Mental) > 0.001f) return a.Mental > b.Mental;
+					break;
+			}
+			if (Math.Abs(a.Left - b.Left) > 0.001f) return a.Left < b.Left;   // spoils first
+			return a.Value < b.Value;                                           // then the cheaper one
+		}
+
+		private void Use(Cand c, Need need)
+		{
+			string name = c.Used != null ? c.Used.Title : "item";
+			ItemInfo.instance.UseItemDirectly(c.Data);
+			Logger.LogInfo("Auto Consume: used " + name + " for " + need.Id + ".");
+			if (Notify.Value && Notifications.instance != null) Notifications.instance.CreateNotification("Auto Consume", name);
+		}
+
+		// Same thing the game does when the bladder overflows and there is a bottle: pee into it. Never soils you if there is none.
+		private bool RelieveBladder()
+		{
+			PlayerStatsHungerAndThirst h = PlayerStats.instance.hungerAndThirst;
+			if (Toilet.currentToilet != null) return false;
+			if (Witness.IsWitnessed()) return false;
+			ItemReference urine = h.GetUrine();
+			if (urine == null || urine.Item == null) return false;
+			float rest;
+			if (!ItemOperations.AddLiquid(urine.Item, 1.5f, out rest)) return false;
+			PlayerStats.instance.mentalHealth.ChangeMentalHealthTarget(10f);
+			PlayerStats.instance.hygiene.UpdateValues(-20f);
+			PlayerStats.instance.OnPublicDefecation();
+			if (h.urineSound != null) h.urineSound.PlayMisc(PlayerLocator.instance.gameObject, parentToParent: true);
+			h.Bladder = 0f;
+			Logger.LogInfo("Auto Consume: relieved the bladder into a bottle.");
+			if (Notify.Value && Notifications.instance != null) Notifications.instance.CreateNotification("Auto Consume", "Used a bottle");
+			return true;
+		}
+
+		private void LogStatus()
+		{
+			try
+			{
+				var sb = new System.Text.StringBuilder("Auto Consume: nothing more to do.");
+				foreach (Need n in Needs)
+					sb.Append(' ').Append(n.Id).Append(' ').Append(Mathf.RoundToInt(n.Value(PlayerStats.instance))).Append(n.Craving ? "/>=" : "/<=").Append(Mathf.RoundToInt(n.Limit.Value)).Append(n.On.Value ? "" : "(off)").Append(';');
+				Logger.LogInfo(sb.ToString());
+			}
+			catch (Exception) { }
+		}
+
+		internal void NowFromPanel() { burst = true; nextBurst = 0f; }
+
+		// ---- inventory panel -----------------------------------------------------------------------------------------
+		// Styled after the game's own menus: dark panels with thin borders, amber tabs, typewriter font, capital labels.
+
+		private static readonly Color Bg = new Color32(26, 26, 26, 250);
+		private static readonly Color Inset = new Color32(18, 18, 18, 255);
+		private static readonly Color Line = new Color32(74, 58, 34, 255);
+		private static readonly Color Amber = new Color32(196, 124, 24, 255);
+		private static readonly Color AmberDark = new Color32(98, 62, 16, 255);
+		private static readonly Color AmberHot = new Color32(138, 88, 20, 255);
+		private static readonly Color TextLight = new Color32(236, 220, 186, 255);
+		private static readonly Color TextDim = new Color32(168, 152, 122, 255);
+
+		private bool open, positioned;
+		private Vector2 scroll;
+		private Rect box = new Rect(12f, 120f, 330f, 0f);
+		private bool stylesReady;
+		private GUIStyle sWindow, sButton, sTab, sTabOn, sLabel, sHead, sTitle, sValue, sSliderTrack, sThumb;
+		private Texture2D tAmber, tInset, tLine, tAmberDark, tText;
+		private Font font;
+
+		private static Texture2D Solid(Color c)
+		{
+			var t = new Texture2D(1, 1, TextureFormat.RGBA32, false) { filterMode = FilterMode.Point };
+			t.SetPixel(0, 0, c); t.Apply();
+			t.hideFlags = HideFlags.HideAndDontSave;
+			return t;
+		}
+
+		// A small texture with a 1 px border, for a 9-slice style.
+		private static Texture2D Bordered(Color fill, Color border)
+		{
+			var t = new Texture2D(6, 6, TextureFormat.RGBA32, false) { filterMode = FilterMode.Point };
+			for (int y = 0; y < 6; y++)
+				for (int x = 0; x < 6; x++)
+					t.SetPixel(x, y, (x == 0 || y == 0 || x == 5 || y == 5) ? border : fill);
+			t.Apply();
+			t.hideFlags = HideFlags.HideAndDontSave;
+			return t;
+		}
+
+		private static Font FindGameFont()
+		{
+			try
+			{
+				foreach (TMPro.TextMeshProUGUI t in Resources.FindObjectsOfTypeAll<TMPro.TextMeshProUGUI>())
+					if (t != null && t.font != null && t.font.sourceFontFile != null) return t.font.sourceFontFile;
+			}
+			catch (Exception) { }
+			return null;
+		}
+
+		private void MakeStyles()
+		{
+			if (stylesReady) return;
+			stylesReady = true;
+			font = FindGameFont();
+			if (font == null) font = Font.CreateDynamicFontFromOSFont(new[] { "Courier New", "Consolas", "Lucida Console" }, 13);
+			tAmber = Solid(Amber); tInset = Solid(Inset); tLine = Solid(Line); tAmberDark = Solid(AmberDark); tText = Solid(TextLight);
+
+			sWindow = new GUIStyle { border = new RectOffset(1, 1, 1, 1), padding = new RectOffset(10, 10, 34, 10) };
+			sWindow.normal.background = Bordered(Bg, Line);
+			sWindow.onNormal.background = sWindow.normal.background;
+
+			sLabel = new GUIStyle { font = font, fontSize = 12, alignment = TextAnchor.MiddleLeft, wordWrap = false, clipping = TextClipping.Clip };
+			sLabel.normal.textColor = TextLight;
+			sValue = new GUIStyle(sLabel) { alignment = TextAnchor.MiddleRight };
+			sValue.normal.textColor = Amber;
+			sHead = new GUIStyle(sLabel) { fontSize = 11, fontStyle = FontStyle.Bold };
+			sHead.normal.textColor = Amber;
+			sTitle = new GUIStyle(sLabel) { fontSize = 12, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
+			sTitle.normal.textColor = new Color32(30, 18, 4, 255);
+
+			sButton = new GUIStyle { font = font, fontSize = 12, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter, border = new RectOffset(1, 1, 1, 1), padding = new RectOffset(8, 8, 5, 5) };
+			sButton.normal.background = Bordered(AmberDark, Amber);
+			sButton.hover.background = Bordered(AmberHot, Amber);
+			sButton.active.background = Bordered(Amber, Amber);
+			sButton.normal.textColor = TextLight; sButton.hover.textColor = Color.white; sButton.active.textColor = new Color32(30, 18, 4, 255);
+
+			sTab = new GUIStyle(sButton);
+			sTab.normal.background = Bordered(new Color32(34, 28, 20, 255), Line);
+			sTab.hover.background = Bordered(AmberDark, Amber);
+			sTab.normal.textColor = TextDim;
+			sTabOn = new GUIStyle(sButton);
+			sTabOn.normal.background = Bordered(Amber, Amber);
+			sTabOn.hover.background = sTabOn.normal.background;
+			sTabOn.normal.textColor = new Color32(30, 18, 4, 255); sTabOn.hover.textColor = sTabOn.normal.textColor;
+
+			sSliderTrack = new GUIStyle { fixedHeight = 12f };
+			sThumb = new GUIStyle { fixedWidth = 8f, fixedHeight = 14f };
+			sThumb.normal.background = tAmber; sThumb.hover.background = Solid(new Color32(230, 160, 50, 255)); sThumb.active.background = sThumb.hover.background;
+		}
+
+		private void OnGUI()
+		{
+			try
+			{
+				if (!ShowPanel.Value || GameUIController.instance == null || !GameUIController.instance.InventoryIsVisible()) return;
+				MakeStyles();
+				float s = Mathf.Max(1f, Screen.height / 1080f);
+				Matrix4x4 old = GUI.matrix;
+				GUI.matrix = Matrix4x4.Scale(new Vector3(s, s, 1f));
+				if (!open)
+				{
+					positioned = false;
+					// bottom left, above the flashlight icon: the top left is where the game's notifications appear
+					if (GUI.Button(new Rect(12f, Screen.height / s - 230f, 150f, 28f), "AUTO CONSUME", sButton)) open = true;
+				}
+				else
+				{
+					box.width = 330f;
+					box.height = Mathf.Min(590f, Screen.height / s - 260f);
+					if (!positioned) { positioned = true; box.x = 12f; box.y = Screen.height / s - 170f - box.height; }
+					box = GUI.Window(80211, box, Window, GUIContent.none, sWindow);
+				}
+				GUI.matrix = old;
+			}
+			catch (Exception) { }
+		}
+
+		private bool Check(string label, bool value)
+		{
+			Rect r = GUILayoutUtility.GetRect(10f, 20f, GUILayout.ExpandWidth(true));
+			Rect b = new Rect(r.x, r.y + 3f, 14f, 14f);
+			if (Event.current.type == EventType.Repaint)
+			{
+				GUI.DrawTexture(b, tLine);
+				GUI.DrawTexture(new Rect(b.x + 1f, b.y + 1f, 12f, 12f), tInset);
+				if (value) GUI.DrawTexture(new Rect(b.x + 3f, b.y + 3f, 8f, 8f), tAmber);
+			}
+			GUI.Label(new Rect(r.x + 22f, r.y, r.width - 22f, r.height), label.ToUpperInvariant(), sLabel);
+			if (Event.current.type == EventType.MouseUp && r.Contains(Event.current.mousePosition)) { value = !value; Event.current.Use(); }
+			return value;
+		}
+
+		private float LimitSlider(float v, float current)
+		{
+			Rect r = GUILayoutUtility.GetRect(10f, 16f, GUILayout.ExpandWidth(true));
+			Rect track = new Rect(r.x + 22f, r.y + 4f, r.width - 22f, 8f);
+			if (Event.current.type == EventType.Repaint)
+			{
+				GUI.DrawTexture(track, tLine);
+				GUI.DrawTexture(new Rect(track.x + 1f, track.y + 1f, track.width - 2f, 6f), tInset);
+				GUI.DrawTexture(new Rect(track.x + 1f, track.y + 1f, (track.width - 2f) * Mathf.Clamp01(v / 100f), 6f), tAmberDark);
+				GUI.DrawTexture(new Rect(track.x + 1f + (track.width - 3f) * Mathf.Clamp01(current / 100f), track.y - 2f, 2f, 12f), tText);   // where the bar is now
+			}
+			Rect hit = new Rect(track.x, r.y, track.width, r.height);
+			return Mathf.Round(GUI.HorizontalSlider(hit, v, 0f, 100f, sSliderTrack, sThumb));
+		}
+
+		private void Window(int id)
+		{
+			// title bar
+			Rect bar = new Rect(1f, 1f, box.width - 2f, 26f);
+			GUI.DrawTexture(bar, tAmber);
+			GUI.Label(bar, "AUTO CONSUME", sTitle);
+			if (GUI.Button(new Rect(box.width - 28f, 3f, 22f, 22f), "X", sButton)) open = false;
+			GUI.DragWindow(new Rect(0f, 0f, box.width - 32f, 28f));
+
+			scroll = GUILayout.BeginScrollView(scroll, false, false, GUIStyle.none, GUIStyle.none);
+			AutoOn.Value = Check("Automatic - every " + Interval.Value.ToString("0.#") + " s", AutoOn.Value);
+			HarmfulIfHealing.Value = Check("Harmful items only with healing", HarmfulIfHealing.Value);
+
+			GUILayout.Space(8f);
+			GUILayout.Label("USE FIRST", sHead);
+			GUILayout.Space(2f);
+			GUILayout.BeginHorizontal();
+			string[] names = { "SPOILS FIRST", "HAPPIEST", "UNHAPPIEST" };
+			for (int i = 0; i < names.Length; i++)
+				if (GUILayout.Button(names[i], (int)Mode.Value == i ? sTabOn : sTab) && (int)Mode.Value != i) Mode.Value = (PickMode)i;
+			GUILayout.EndHorizontal();
+
+			GUILayout.Space(10f);
+			GUILayout.Label("USE WHEN THE BAR DROPS TO...", sHead);
+			GUILayout.Space(2f);
+			foreach (Need n in Needs)
+			{
+				GUILayout.BeginHorizontal();
+				n.On.Value = Check(n.Label, n.On.Value);
+				if (n.On.Value) GUILayout.Label((n.Craving ? "above " : "below ") + Mathf.RoundToInt(n.Limit.Value), sValue, GUILayout.Width(86f));
+				GUILayout.EndHorizontal();
+				if (n.On.Value) n.Limit.Value = LimitSlider(n.Limit.Value, PlayerStats.instance != null ? n.Value(PlayerStats.instance) : 0f);
+				GUILayout.Space(3f);
+			}
+			GUILayout.EndScrollView();
+
+			GUILayout.Space(6f);
+			if (GUILayout.Button("CHECK NOW  (" + Hotkey.Value + ")", sButton)) NowFromPanel();
+		}
+	}
+}

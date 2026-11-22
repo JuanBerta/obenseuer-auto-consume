@@ -1,0 +1,71 @@
+=== NAME ===
+Auto Consume
+
+=== CATEGORY ===
+Gameplay
+
+=== SHORT DESCRIPTION (summary) ===
+Eats, drinks, uses soap, coffee, cigarettes or an empty bottle for you when a need hits the limit you set. Choose what goes first: soonest to spoil, happiest or unhappiest. Settings panel in the inventory.
+
+=== FILE DESCRIPTION ===
+Obenseuer-AutoConsume-v1.0.1.rar : Auto Consume 1.0.1 for BepInEx 6. Extract into the Obenseuer folder.
+
+=== CHANGELOG ===
+1.0.1
+- New: stolen goods in your inventory or backpack are used like any other item (UseStolenItems, on by default). Because using them in front of a witness is a crime, they are only used while nobody sees you (StolenOnlyWhenUnwitnessed, on by default). Both can be switched off.
+1.0.0
+- First release.
+
+=== FULL DESCRIPTION (BBCode) ===
+[size=5][b]Auto Consume[/b][/size]
+[i]Your character looks after itself.[/i]
+
+When a need reaches the limit you set, the mod takes the best matching item from your [b]inventory and backpack[/b] and uses it exactly as if you had clicked it. It checks every 2 seconds, or right away when you press [b]Shift + F9[/b].
+
+[size=4][b]What it serves[/b][/size]
+[list]
+[*][b]Satiety[/b] and [b]Hydration[/b]: food and drinks.
+[*][b]Rest[/b]: coffee and similar.
+[*][b]Cleanliness[/b]: hygiene items (soap and the like).
+[*][b]Toilet reserve[/b]: pees into an empty bottle, the same thing the game does when the bladder overflows, only earlier. It waits while someone can see you and never soils you if you have no bottle.
+[*][b]Alcohol, smoking and mushroom cravings[/b]: the matching item, once the craving passes the limit (default 90).
+[/list]
+The limits match the bars in the HUD ("use when the bar drops to 50"). Each need has its own switch and limit.
+
+[size=4][b]What goes first[/b][/size]
+Change it any time in the panel:
+[list]
+[*][b]Spoils first[/b]: the item with the least time left. Good for not wasting food.
+[*][b]Happiest[/b]: the item that lifts your mood most.
+[*][b]Unhappiest[/b]: the item that makes you feel worst.
+[/list]
+
+[size=4][b]Safe by default[/b][/size]
+[list]
+[*]No beer for hunger, no cigarette for tiredness: alcohol, nicotine and mushrooms are only used for their own craving.
+[*]Never sleeping pills, laxatives or radioactive items.
+[*]Items that take health or cause bleeding are only used while you also carry something that gives health. You can switch this off, and then they are never used.
+[*]Stolen goods are used too (setting, on by default), but only while nobody can see you, since using them in front of a witness is a crime. Both can be switched off.
+[*]It will not eat or drink something that would push you into an urgent toilet need.
+[*]It pauses in menus, while you sleep and while an item animation plays.
+[/list]
+
+[size=4][b]Settings panel[/b][/size]
+Open the inventory and press the [b]Auto Consume[/b] button at the bottom left. It has the automatic switch, the item order, a switch and a slider for every need (a mark on the slider shows where the bar is right now) and a [b]Check now[/b] button. The panel is styled like the game's own menus.
+
+[size=4][b]Configuration[/b][/size]
+[list]
+[*][i]JuanBerta.Obenseuer.AutoConsume.cfg[/i]: hotkey, check interval, notifications, panel on/off, and every limit. Also works with ConfigurationManager.
+[/list]
+
+[size=4][b]Not included[/b][/size]
+Bowel (the game has no bottle option for it) and the gambling craving.
+
+[size=4][b]Compatibility[/b][/size]
+[list]
+[*]Requires BepInEx 6 (be.697 or newer).
+[*]Does not change your saves. Remove the DLL to uninstall.
+[/list]
+
+[size=4][b]Installation[/b][/size]
+Extract the archive into the Obenseuer game folder. The DLL ends up in [i]BepInEx/plugins/Obenseuer-AutoConsume/[/i].
