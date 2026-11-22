@@ -13,8 +13,8 @@ using UnityEngine;
 [assembly: AssemblyDescription("Uses food, drinks, cigarettes, hygiene items and a bottle for you when a need passes its limit.")]
 [assembly: AssemblyCompany("JuanBerta")]
 [assembly: AssemblyProduct("Obenseuer Auto Consume")]
-[assembly: AssemblyVersion("1.0.1.0")]
-[assembly: AssemblyFileVersion("1.0.1.0")]
+[assembly: AssemblyVersion("1.0.2.0")]
+[assembly: AssemblyFileVersion("1.0.2.0")]
 
 namespace AutoConsumeMod
 {
@@ -31,7 +31,7 @@ namespace AutoConsumeMod
 	/// the one that spoils first, the one that makes you happiest, or the one that makes you feel worst.
 	/// Items that hurt (take health, cause bleeding) are only used while the inventory also holds something that heals.
 	/// </summary>
-	[BepInPlugin("JuanBerta.Obenseuer.AutoConsume", "Auto Consume", "1.0.1")]
+	[BepInPlugin("JuanBerta.Obenseuer.AutoConsume", "Auto Consume", "1.0.2")]
 	public class AutoConsumePlugin : BaseUnityPlugin
 	{
 		internal sealed class Need
@@ -181,11 +181,11 @@ namespace AutoConsumeMod
 			return list;
 		}
 
-		// Witness check, once per frame (it is asked for every item).
+		// Sight check, once per frame (it is asked for every item). Witness.IsWitnessed is not used: it reports a crime to the witness.
 		private static int seenFrame = -1; private static bool seen;
 		private static bool Seen()
 		{
-			if (seenFrame != Time.frameCount) { seenFrame = Time.frameCount; try { seen = Witness.IsWitnessed(); } catch (Exception) { seen = false; } }
+			if (seenFrame != Time.frameCount) { seenFrame = Time.frameCount; try { seen = Sight.Check(true, true, true).Seen; } catch (Exception) { seen = false; } }
 			return seen;
 		}
 
@@ -301,7 +301,7 @@ namespace AutoConsumeMod
 		{
 			PlayerStatsHungerAndThirst h = PlayerStats.instance.hungerAndThirst;
 			if (Toilet.currentToilet != null) return false;
-			if (Witness.IsWitnessed()) return false;
+			if (Sight.Check(true, true, true).Seen) return false;   // not with a person or camera looking
 			ItemReference urine = h.GetUrine();
 			if (urine == null || urine.Item == null) return false;
 			float rest;

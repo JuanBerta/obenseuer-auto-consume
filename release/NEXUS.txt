@@ -8,9 +8,11 @@ Gameplay
 Eats, drinks, uses soap, coffee, cigarettes or an empty bottle for you when a need hits the limit you set. Choose what goes first: soonest to spoil, happiest or unhappiest. Settings panel in the inventory.
 
 === FILE DESCRIPTION ===
-Obenseuer-AutoConsume-v1.0.1.rar : Auto Consume 1.0.1 for BepInEx 6. Extract into the Obenseuer folder.
+Obenseuer-AutoConsume-v1.0.2.rar : Auto Consume 1.0.2 for BepInEx 6. Extract into the Obenseuer folder.
 
 === CHANGELOG ===
+1.0.2
+- Fix: the check for witnesses used the game's own witness call, which also reports a crime to whoever sees you. It now only looks (line of sight of people and cameras) and never triggers anything. Used before relieving the bladder into a bottle and before using stolen goods.
 1.0.1
 - New: stolen goods in your inventory or backpack are used like any other item (UseStolenItems, on by default). Because using them in front of a witness is a crime, they are only used while nobody sees you (StolenOnlyWhenUnwitnessed, on by default). Both can be switched off.
 1.0.0
