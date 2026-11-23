@@ -6,6 +6,7 @@ A BepInEx 6 mod for Obenseuer that uses food, drinks, coffee, hygiene items, cig
 
 - Checks your needs every 2 seconds (automatic mode, on by default) or when you press **Shift + F9**.
 - Takes the best matching item from your **inventory and backpack** and uses it exactly as if you had clicked it.
+- **Bank Inventory:** if nothing suitable is in your inventory or backpack and the Bank Inventory mod is installed, it takes one item from the bank and uses it (`UseBankInventory` under `[Bank]`, on by default). Your own items are always used first. The same safety rules apply.
 - Needs and their default limits (they match the bars in the HUD):
 
 | Need | Default | Uses |

@@ -1,4 +1,7 @@
-# Changelog
+﻿# Changelog
+
+## 1.0.3
+- New: when nothing suitable is in your inventory or backpack, Auto Consume takes one item from the Bank Inventory mod's bank and uses it (UseBankInventory, on by default).
 
 ## 1.0.2
 - Fix: the check for witnesses used the game's own Witness.IsWitnessed, which also reports a crime to whoever sees you. It now only looks (line of sight of people and cameras) and never triggers anything. Used before relieving the bladder into a bottle and before using stolen goods.

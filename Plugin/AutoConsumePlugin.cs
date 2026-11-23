@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Reflection;
 using BepInEx;
@@ -13,8 +13,8 @@ using UnityEngine;
 [assembly: AssemblyDescription("Uses food, drinks, cigarettes, hygiene items and a bottle for you when a need passes its limit.")]
 [assembly: AssemblyCompany("JuanBerta")]
 [assembly: AssemblyProduct("Obenseuer Auto Consume")]
-[assembly: AssemblyVersion("1.0.2.0")]
-[assembly: AssemblyFileVersion("1.0.2.0")]
+[assembly: AssemblyVersion("1.0.3.0")]
+[assembly: AssemblyFileVersion("1.0.3.0")]
 
 namespace AutoConsumeMod
 {
@@ -31,7 +31,7 @@ namespace AutoConsumeMod
 	/// the one that spoils first, the one that makes you happiest, or the one that makes you feel worst.
 	/// Items that hurt (take health, cause bleeding) are only used while the inventory also holds something that heals.
 	/// </summary>
-	[BepInPlugin("JuanBerta.Obenseuer.AutoConsume", "Auto Consume", "1.0.2")]
+	[BepInPlugin("JuanBerta.Obenseuer.AutoConsume", "Auto Consume", "1.0.3")]
 	public class AutoConsumePlugin : BaseUnityPlugin
 	{
 		internal sealed class Need
@@ -43,7 +43,7 @@ namespace AutoConsumeMod
 			public Func<PlayerStats, float> Value;       // the number shown in the game's HUD for it
 		}
 
-		internal static ConfigEntry<bool> AutoOn, HarmfulIfHealing, UseStolen, StolenUnwitnessed, Notify, ShowPanel;
+		internal static ConfigEntry<bool> AutoOn, HarmfulIfHealing, UseStolen, StolenUnwitnessed, Notify, ShowPanel, UseBank;
 		internal static ConfigEntry<KeyboardShortcut> Hotkey;
 		internal static ConfigEntry<PickMode> Mode;
 		internal static ConfigEntry<float> Interval;
@@ -65,6 +65,7 @@ namespace AutoConsumeMod
 			HarmfulIfHealing = Config.Bind("Safety", "HarmfulIfHealingAvailable", true, "Items that take health or cause bleeding are only used when the inventory or backpack also holds an item that gives health. Off = they are never used.");
 			UseStolen = Config.Bind("Safety", "UseStolenItems", true, "Use items that belong to somebody else (stolen goods in your inventory or backpack). Off = they are never used.");
 			StolenUnwitnessed = Config.Bind("Safety", "StolenOnlyWhenUnwitnessed", true, "Using stolen goods in front of a witness is a crime, so stolen items are only used while nobody can see you. Off = they are used even when seen.");
+			UseBank = Config.Bind("Bank", "UseBankInventory", true, "When nothing suitable is in your inventory or backpack, take one item from the Bank Inventory mod's bank and use it. Needs the Bank Inventory mod; does nothing without it. Your own items are always used first.");
 			Notify = Config.Bind("General", "Notifications", true, "Show a notification for each item used.");
 			ShowPanel = Config.Bind("General", "InventoryPanel", true, "Show the Auto Consume settings panel while the inventory is open.");
 
@@ -153,6 +154,13 @@ namespace AutoConsumeMod
 					if (items == null) items = ListItems();
 					if (healing == null) healing = HealingAvailable(items);
 					Cand best = FindBest(items, n, healing.Value);
+					if (best == null && UseBank.Value && FetchFromBank(n, healing.Value))
+					{
+						try { Inventory.instance.UpdateAllSlots(); } catch (Exception) { }
+						items = ListItems();
+						best = FindBest(items, n, healing.Value);
+						if (best == null) return true;   // it is in the inventory now; the next check picks it up
+					}
 					if (best == null) continue;
 					Use(best, n);
 					return true;
@@ -242,25 +250,32 @@ namespace AutoConsumeMod
 				|| c.Nicotine != 0f || c.AlcoholAddiction != 0f || c.MushroomAddiction != 0f || c.SmokingAddiction != 0f;
 		}
 
-		private Cand FindBest(List<ItemData> items, Need need, bool healingAround)
+		// The safety rules, shared by the inventory search and the bank search.
+		private static bool Suitable(ItemConsumable c, Need need, bool healingAround)
 		{
 			bool addiction = need.Id == "Alcohol" || need.Id == "Smoking" || need.Id == "Mushrooms";
 			PlayerStats ps = PlayerStats.instance;
+			if (!ServesNeed(c, need.Id)) return false;
+			if (c.Type == ItemConsumable.ConsumableType.Container || c.Type == ItemConsumable.ConsumableType.Slaughter) return false;
+			if (c.SpecialEffectName == ItemConsumable.SpecialEffect.SleepingPills || c.SpecialEffectName == ItemConsumable.SpecialEffect.Laxative || c.SpecialEffectName == ItemConsumable.SpecialEffect.Radiation) return false;
+			if (!addiction && IsSubstance(c)) return false;                  // no beer for hunger, no cigarette for tiredness
+			if (Harmful(c) && !(HarmfulIfHealing.Value && healingAround)) return false;
+			if (need.Id == "Hunger" || need.Id == "Thirst")
+			{
+				float after = ps.hungerAndThirst.GetToiletNeedAfter(c);   // do not eat yourself into the toilet
+				if (after > 90f && after > Math.Max(ps.hungerAndThirst.Bladder, ps.hungerAndThirst.Bowel)) return false;
+			}
+			return true;
+		}
+
+		private Cand FindBest(List<ItemData> items, Need need, bool healingAround)
+		{
 			Cand best = null;
 			foreach (ItemData d in items)
 			{
 				Item used; object[] meta;
 				ItemConsumable c = ConsumableOf(d, out used, out meta);
-				if (c == null || !ServesNeed(c, need.Id)) continue;
-				if (c.Type == ItemConsumable.ConsumableType.Container || c.Type == ItemConsumable.ConsumableType.Slaughter) continue;
-				if (c.SpecialEffectName == ItemConsumable.SpecialEffect.SleepingPills || c.SpecialEffectName == ItemConsumable.SpecialEffect.Laxative || c.SpecialEffectName == ItemConsumable.SpecialEffect.Radiation) continue;
-				if (!addiction && IsSubstance(c)) continue;                  // no beer for hunger, no cigarette for tiredness
-				if (Harmful(c) && !(HarmfulIfHealing.Value && healingAround)) continue;
-				if (need.Id == "Hunger" || need.Id == "Thirst")
-				{
-					float after = ps.hungerAndThirst.GetToiletNeedAfter(c);   // do not eat yourself into the toilet
-					if (after > 90f && after > Math.Max(ps.hungerAndThirst.Bladder, ps.hungerAndThirst.Bowel)) continue;
-				}
+				if (c == null || !Suitable(c, need, healingAround)) continue;
 				ItemPerishabledata p = meta != null ? ItemMetaUtilities.GetMetaOfType<ItemPerishabledata>(meta) : null;
 				var cand = new Cand
 				{
@@ -271,6 +286,83 @@ namespace AutoConsumeMod
 				if (best == null || Better(cand, best)) best = cand;
 			}
 			return best;
+		}
+
+		// ---- Bank Inventory (optional) -----------------------------------------------------------------------------
+
+		private static Type bankType; private static PropertyInfo bankInstance; private static bool bankLooked;
+		private readonly Dictionary<int, float> bankCooldown = new Dictionary<int, float>();
+
+		private static Storage BankOrNull()
+		{
+			try
+			{
+				if (!bankLooked)
+				{
+					bankLooked = true;
+					foreach (Assembly a in AppDomain.CurrentDomain.GetAssemblies())
+					{
+						bankType = a.GetType("BankInventoryMod.BankStorage", false);
+						if (bankType != null) { bankInstance = bankType.GetProperty("Instance", BindingFlags.Public | BindingFlags.Static); break; }
+					}
+				}
+				return bankInstance != null ? bankInstance.GetValue(null, null) as Storage : null;
+			}
+			catch (Exception) { return null; }
+		}
+
+		/// <summary>Moves one unit of the best suitable item from the bank into the inventory. Same checks as for inventory items,
+		/// except the game's per-slot CanUse (it needs the slot's item object); an item that still cannot be used waits 2 minutes before it is fetched again.</summary>
+		private bool FetchFromBank(Need need, bool healingAround)
+		{
+			Storage bank = BankOrNull();
+			if (bank == null || bank.Slots == null) return false;
+			Cand bestCand = null; SlotController bestSlot = null;
+			foreach (SlotController sc in bank.Slots)
+			{
+				ItemStack st = sc != null ? sc.itemStack : null;
+				if (st == null || st.itemId < 0 || st.itemAmount <= 0 || st.itemId == 14930) continue;   // 14930 = the Backpack item
+				float until;
+				if (bankCooldown.TryGetValue(st.itemId, out until) && Time.unscaledTime < until) continue;
+				if (st.itemReference == null) st.SetItemReference();
+				Item item = st.itemReference != null ? st.itemReference.Item : null;
+				if (item == null || item.Actions == null || item.Actions.Length == 0) continue;
+				object[] meta = st.Meta;
+				if (meta != null && !ItemMetaUtilities.AllowsUse(meta)) continue;
+				if (st.ownerId > 1 && (!UseStolen.Value || (StolenUnwitnessed.Value && Seen()))) continue;
+				Item used = item; object[] usedMeta = meta;
+				ItemLiquidData liq = meta != null ? ItemMetaUtilities.GetMetaOfType<ItemLiquidData>(meta) : null;
+				if (liq != null && liq.liquidItem != null && liq.liquidItem.Item != null && liq.GetLiquidAmount(st.itemAmount) > 0f)
+				{
+					used = liq.liquidItem.Item;
+					usedMeta = (liq.liquidItemMeta != null && liq.liquidItemMeta.Length != 0) ? liq.liquidItemMeta : meta;
+				}
+				if (used.Actions == null || used.Actions.Length == 0) continue;
+				ItemConsumable c = used.FirstAction as ItemConsumable;
+				if (c == null) continue;
+				c.meta = usedMeta;
+				if (!Suitable(c, need, healingAround)) continue;
+				ItemPerishabledata p = usedMeta != null ? ItemMetaUtilities.GetMetaOfType<ItemPerishabledata>(usedMeta) : null;
+				var cand = new Cand
+				{
+					Consumable = c, Used = used, Value = used.Value,
+					Left = p == null ? float.MaxValue : p.integrity / Mathf.Max(0.0001f, p.integrityLossPerHour),
+					Mental = c.GetMentalHealt(used.ID, p)
+				};
+				if (bestCand == null || Better(cand, bestCand)) { bestCand = cand; bestSlot = sc; }
+			}
+			if (bestSlot == null) return false;
+			ItemStack stack = bestSlot.itemStack;
+			Item pull = stack.itemReference.Item;
+			if (!Inventory.instance.InventoryIsNotFull(pull.ID, stack.ownerId, 1, stack.Meta)) return false;
+			int remaining = ItemOperations.AddItemAndReturnRemaining(pull, stack.ownerId, null, Item.CloneMeta(stack.Meta), 1);
+			if (remaining > 0) return false;
+			bankCooldown[stack.itemId] = Time.unscaledTime + 120f;
+			stack.itemAmount -= 1;
+			if (stack.itemAmount <= 0) bestSlot.RemoveItem();
+			else if (bestSlot.slot != null) bestSlot.slot.UpdateSlot();
+			Logger.LogInfo("Auto Consume: took " + bestCand.Used.Title + " from the bank for " + need.Id + ".");
+			return true;
 		}
 
 		private static bool Better(Cand a, Cand b)
