@@ -13,8 +13,8 @@ using UnityEngine;
 [assembly: AssemblyDescription("Uses food, drinks, cigarettes, hygiene items and a bottle for you when a need passes its limit.")]
 [assembly: AssemblyCompany("JuanBerta")]
 [assembly: AssemblyProduct("Obenseuer Auto Consume")]
-[assembly: AssemblyVersion("1.0.3.0")]
-[assembly: AssemblyFileVersion("1.0.3.0")]
+[assembly: AssemblyVersion("1.0.4.0")]
+[assembly: AssemblyFileVersion("1.0.4.0")]
 
 namespace AutoConsumeMod
 {
@@ -31,7 +31,7 @@ namespace AutoConsumeMod
 	/// the one that spoils first, the one that makes you happiest, or the one that makes you feel worst.
 	/// Items that hurt (take health, cause bleeding) are only used while the inventory also holds something that heals.
 	/// </summary>
-	[BepInPlugin("JuanBerta.Obenseuer.AutoConsume", "Auto Consume", "1.0.3")]
+	[BepInPlugin("JuanBerta.Obenseuer.AutoConsume", "Auto Consume", "1.0.4")]
 	public class AutoConsumePlugin : BaseUnityPlugin
 	{
 		internal sealed class Need
@@ -43,7 +43,7 @@ namespace AutoConsumeMod
 			public Func<PlayerStats, float> Value;       // the number shown in the game's HUD for it
 		}
 
-		internal static ConfigEntry<bool> AutoOn, HarmfulIfHealing, UseStolen, StolenUnwitnessed, Notify, ShowPanel, UseBank;
+		internal static ConfigEntry<bool> NoOverfill, AutoOn, HarmfulIfHealing, UseStolen, StolenUnwitnessed, Notify, ShowPanel, UseBank;
 		internal static ConfigEntry<KeyboardShortcut> Hotkey;
 		internal static ConfigEntry<PickMode> Mode;
 		internal static ConfigEntry<float> Interval;
@@ -66,6 +66,7 @@ namespace AutoConsumeMod
 			UseStolen = Config.Bind("Safety", "UseStolenItems", true, "Use items that belong to somebody else (stolen goods in your inventory or backpack). Off = they are never used.");
 			StolenUnwitnessed = Config.Bind("Safety", "StolenOnlyWhenUnwitnessed", true, "Using stolen goods in front of a witness is a crime, so stolen items are only used while nobody can see you. Off = they are used even when seen.");
 			UseBank = Config.Bind("Bank", "UseBankInventory", true, "When nothing suitable is in your inventory or backpack, take one item from the Bank Inventory mod's bank and use it. Needs the Bank Inventory mod; does nothing without it. Your own items are always used first.");
+			NoOverfill = Config.Bind("Safety", "NeverOverfillNeeds", true, "Never use an item that would push a need bar over 100 (satiety, hydration, rest or cleanliness): eating or drinking past 100 fills your bladder and bowels instead. Off = the item may waste part of its effect.");
 			Notify = Config.Bind("General", "Notifications", true, "Show a notification for each item used.");
 			ShowPanel = Config.Bind("General", "InventoryPanel", true, "Show the Auto Consume settings panel while the inventory is open.");
 
@@ -260,12 +261,28 @@ namespace AutoConsumeMod
 			if (c.SpecialEffectName == ItemConsumable.SpecialEffect.SleepingPills || c.SpecialEffectName == ItemConsumable.SpecialEffect.Laxative || c.SpecialEffectName == ItemConsumable.SpecialEffect.Radiation) return false;
 			if (!addiction && IsSubstance(c)) return false;                  // no beer for hunger, no cigarette for tiredness
 			if (Harmful(c) && !(HarmfulIfHealing.Value && healingAround)) return false;
+			if (NoOverfill.Value && Overfills(c, ps)) return false;
 			if (need.Id == "Hunger" || need.Id == "Thirst")
 			{
 				float after = ps.hungerAndThirst.GetToiletNeedAfter(c);   // do not eat yourself into the toilet
 				if (after > 90f && after > Math.Max(ps.hungerAndThirst.Bladder, ps.hungerAndThirst.Bowel)) return false;
 			}
 			return true;
+		}
+
+		// True when using the item would take a need bar past 100: the extra food or drink would spill into the toilet needs
+		// (PlayerStatsHungerAndThirst.UpdateValues) and extra rest or cleanliness would be wasted. Every bar the item touches counts.
+		internal static bool Overfills(ItemConsumable c, PlayerStats ps)
+		{
+			try
+			{
+				if (c.GetFood() > ps.hungerAndThirst.Hunger + 0.5f && c.GetFood() > 0f) return true;      // satiety bar = 100 - Hunger
+				if (c.GetDrink() > ps.hungerAndThirst.Thirst + 0.5f && c.GetDrink() > 0f) return true;    // hydration bar = 100 - Thirst
+				if (c.GetHygiene() > 0f && ps.hygiene.Hygiene + c.GetHygiene() > 100.5f) return true;
+				if (c.Tiredness < 0f && ps.tiredness.currentStatus + c.Tiredness * 0.3f < -0.5f) return true;   // rest bar = 100 - currentStatus
+			}
+			catch (Exception) { }
+			return false;
 		}
 
 		private Cand FindBest(List<ItemData> items, Need need, bool healingAround)

@@ -8,9 +8,11 @@ Gameplay
 Eats, drinks, uses soap, coffee, cigarettes or an empty bottle for you when a need hits the limit you set. Choose what goes first: soonest to spoil, happiest or unhappiest. Settings panel in the inventory.
 
 === FILE DESCRIPTION ===
-Obenseuer-AutoConsume-v1.0.2.rar : Auto Consume 1.0.2 for BepInEx 6. Extract into the Obenseuer folder.
+Obenseuer-AutoConsume-v1.0.4.rar : Auto Consume 1.0.4 for BepInEx 6. Extract into the Obenseuer folder.
 
 === CHANGELOG ===
+1.0.4
+- New: NeverOverfillNeeds (Safety, on by default). Auto Consume never uses an item that would take a need bar past 100 (satiety, hydration, rest or cleanliness), because eating or drinking past 100 spills into your bladder and bowels. It picks a smaller item or waits until there is room. Every bar the item touches counts, not only the one being served.
 1.0.3
 - New: when nothing suitable is in your inventory or backpack, Auto Consume takes one item from the Bank Inventory mod's bank and uses it (UseBankInventory, on by default).
 1.0.2

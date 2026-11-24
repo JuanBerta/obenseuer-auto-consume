@@ -1,5 +1,8 @@
 ﻿# Changelog
 
+## 1.0.4
+- New: NeverOverfillNeeds (Safety, on by default). Auto Consume never uses an item that would take a need bar past 100 (satiety, hydration, rest or cleanliness). Eating or drinking past 100 spills into your bladder and bowels, so it now picks a smaller item or waits until there is room. Every bar the item touches counts, not only the one being served.
+
 ## 1.0.3
 - New: when nothing suitable is in your inventory or backpack, Auto Consume takes one item from the Bank Inventory mod's bank and uses it (UseBankInventory, on by default).
 
