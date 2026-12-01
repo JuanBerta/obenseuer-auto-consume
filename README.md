@@ -19,6 +19,8 @@ A BepInEx 6 mod for Obenseuer that uses food, drinks, coffee, hygiene items, cig
 | Alcohol, smoking, mushroom craving | at 90 or above | the matching item |
 
 - **Which item first** (changeable in game): the one that spoils first, the one that makes you happiest, or the one that makes you feel worst.
+- **Expectations goal** (Off / Raise / Lower, in the panel): Raise picks the nicest items until your expectation level is at its maximum, Lower picks the worst until it is at its minimum (the MAX_EXPECTATIONS and MIN_EXPECTATIONS achievements). It also tops up food, drink and hygiene before the usual limit (`UseExtraItems`, `TopUpBelow`), since each item moves the level only a little. Lower makes you feel worse on purpose.
+- **Order:** your inventory and backpack first, then the Bank Inventory bank, only for a real need.
 - **Stolen goods:** used by default (`UseStolenItems`); turn it off to leave them alone. Using them in front of a witness is a crime, so they are only used while nobody sees you (`StolenOnlyWhenUnwitnessed`).
 - **Safety:** never beer for hunger or a cigarette for tiredness, never sleeping pills, laxatives or radioactive items. Items that take health or cause bleeding are only used while you also carry something that gives health (can be switched off). It will not eat or drink something that would push you into an urgent toilet need.
 - It pauses while a menu is open, while you sleep and while an item animation plays.

@@ -13,8 +13,8 @@ using UnityEngine;
 [assembly: AssemblyDescription("Uses food, drinks, cigarettes, hygiene items and a bottle for you when a need passes its limit.")]
 [assembly: AssemblyCompany("JuanBerta")]
 [assembly: AssemblyProduct("Obenseuer Auto Consume")]
-[assembly: AssemblyVersion("1.0.4.0")]
-[assembly: AssemblyFileVersion("1.0.4.0")]
+[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyFileVersion("1.1.0.0")]
 
 namespace AutoConsumeMod
 {
@@ -25,13 +25,20 @@ namespace AutoConsumeMod
 		Unhappiest
 	}
 
+	public enum ExpectGoal
+	{
+		Off,
+		Raise,
+		Lower
+	}
+
 	/// <summary>
 	/// Auto Consume: when a need passes the limit you set, use the best matching item from the inventory or backpack,
 	/// the way you would by clicking it. Which item is "best" is a setting you can change in the inventory screen:
 	/// the one that spoils first, the one that makes you happiest, or the one that makes you feel worst.
 	/// Items that hurt (take health, cause bleeding) are only used while the inventory also holds something that heals.
 	/// </summary>
-	[BepInPlugin("JuanBerta.Obenseuer.AutoConsume", "Auto Consume", "1.0.4")]
+	[BepInPlugin("JuanBerta.Obenseuer.AutoConsume", "Auto Consume", "1.1.0")]
 	public class AutoConsumePlugin : BaseUnityPlugin
 	{
 		internal sealed class Need
@@ -46,6 +53,9 @@ namespace AutoConsumeMod
 		internal static ConfigEntry<bool> NoOverfill, AutoOn, HarmfulIfHealing, UseStolen, StolenUnwitnessed, Notify, ShowPanel, UseBank;
 		internal static ConfigEntry<KeyboardShortcut> Hotkey;
 		internal static ConfigEntry<PickMode> Mode;
+		internal static ConfigEntry<ExpectGoal> Goal;
+		internal static ConfigEntry<bool> GoalExtra;
+		internal static ConfigEntry<float> GoalExtraBelow;
 		internal static ConfigEntry<float> Interval;
 		internal static readonly List<Need> Needs = new List<Need>();
 		internal static AutoConsumePlugin Instance;
@@ -61,6 +71,9 @@ namespace AutoConsumeMod
 			AutoOn = Config.Bind("General", "AutoConsume", true, "Check your needs on its own every few seconds. Off = only the hotkey uses items.");
 			Hotkey = Config.Bind("General", "Hotkey", new KeyboardShortcut(KeyCode.F9, KeyCode.LeftShift), "Check your needs right now and keep going until every need over its limit is served (or nothing suitable is left).");
 			Mode = Config.Bind("General", "Pick", PickMode.SoonestToSpoil, "Which suitable item is used first. SoonestToSpoil, Happiest (the one that lifts your mood most) or Unhappiest (the one that makes you feel worst). Also changeable in the inventory screen.");
+			Goal = Config.Bind("Expectations", "Goal", ExpectGoal.Off, "Off = no goal. Raise = use the items that push your expectation level up the most (the nicest food, drink and things) until it is at its maximum (the MAX_EXPECTATIONS achievement). Lower = use the ones that push it down the most (the worst ones) until it is at its minimum (MIN_EXPECTATIONS). Overrides Pick while the goal is not reached. Also changeable in the inventory screen.");
+			GoalExtra = Config.Bind("Expectations", "UseExtraItems", true, "While a goal is set and not reached, also use goal items when a bar has room, not only at its limit (see TopUpBelow). Each item only moves the expectation level a little, so this is what makes the goal reachable. Off = the goal only changes which item is picked.");
+			GoalExtraBelow = Config.Bind("Expectations", "TopUpBelow", 85f, new ConfigDescription("With a goal set, satiety, hydration, rest and cleanliness are topped up whenever they are at or below this value (never past 100 if NeverOverfillNeeds is on).", new AcceptableValueRange<float>(0f, 100f)));
 			Interval = Config.Bind("General", "CheckEverySeconds", 2f, new ConfigDescription("How often the automatic check runs.", new AcceptableValueRange<float>(0.5f, 30f)));
 			HarmfulIfHealing = Config.Bind("Safety", "HarmfulIfHealingAvailable", true, "Items that take health or cause bleeding are only used when the inventory or backpack also holds an item that gives health. Off = they are never used.");
 			UseStolen = Config.Bind("Safety", "UseStolenItems", true, "Use items that belong to somebody else (stolen goods in your inventory or backpack). Off = they are never used.");
@@ -155,7 +168,8 @@ namespace AutoConsumeMod
 					if (items == null) items = ListItems();
 					if (healing == null) healing = HealingAvailable(items);
 					Cand best = FindBest(items, n, healing.Value);
-					if (best == null && UseBank.Value && FetchFromBank(n, healing.Value))
+					// Order: inventory, then backpack (both in ListItems), then the bank (only for a real need, never for a top-up).
+					if (best == null && UseBank.Value && AtLimit(n, ps) && FetchFromBank(n, healing.Value))
 					{
 						try { Inventory.instance.UpdateAllSlots(); } catch (Exception) { }
 						items = ListItems();
@@ -163,6 +177,8 @@ namespace AutoConsumeMod
 						if (best == null) return true;   // it is in the inventory now; the next check picks it up
 					}
 					if (best == null) continue;
+					// A top-up before the real limit is only worth it when this item moves the expectation level the way the goal wants.
+					if (!AtLimit(n, ps) && !Pulls(best)) continue;
 					Use(best, n);
 					return true;
 				}
@@ -174,7 +190,48 @@ namespace AutoConsumeMod
 		internal static bool Triggered(Need n, PlayerStats ps)
 		{
 			float v = n.Value(ps);
+			if (n.Craving) return v >= n.Limit.Value;
+			float limit = n.Limit.Value;
+			if (GoalActive() && GoalExtra.Value && n.Id != "Bladder") limit = Math.Max(limit, GoalExtraBelow.Value);
+			return v <= limit;
+		}
+
+		private static bool AtLimit(Need n, PlayerStats ps)
+		{
+			float v = n.Value(ps);
 			return n.Craving ? v >= n.Limit.Value : v <= n.Limit.Value;
+		}
+
+		/// <summary>Where one use of this item would pull the expectation level (the game's CalculateNewExpectationLevel), true if that is toward the goal.</summary>
+		private static bool Pulls(Cand c)
+		{
+			try
+			{
+				if (!GoalActive()) return false;
+				float raw = c.Mental - PlayerStatsMentalHealth.expectationOffset;
+				float target = Mathf.Clamp(50f - raw / 1.5f * 50f, 0f, 100f);
+				float now = ExpectationNow();
+				return Goal.Value == ExpectGoal.Raise ? target > now + 0.05f : target < now - 0.05f;
+			}
+			catch (Exception) { return false; }
+		}
+
+		/// <summary>The game's expectation level (0-100). The achievements need above 99.75 (max) or below 0.25 (min).</summary>
+		internal static float ExpectationNow()
+		{
+			try { return PlayerStats.instance.mentalHealth.expectationLevel; } catch (Exception) { return 25f; }
+		}
+
+		internal static bool GoalReached()
+		{
+			float e = ExpectationNow();
+			return Goal.Value == ExpectGoal.Raise ? e > 99.75f : Goal.Value == ExpectGoal.Lower && e < 0.25f;
+		}
+
+		/// <summary>A goal is set and not reached yet.</summary>
+		internal static bool GoalActive()
+		{
+			return Goal.Value != ExpectGoal.Off && !GoalReached();
 		}
 
 		private List<ItemData> ListItems()
@@ -384,6 +441,10 @@ namespace AutoConsumeMod
 
 		private static bool Better(Cand a, Cand b)
 		{
+			// Each use moves the expectation level toward a value set by the item's mood number (the game's
+			// CalculateNewExpectationLevel): a nicer item (lower number) pulls it up, a worse one pulls it down.
+			if (GoalActive() && Math.Abs(a.Mental - b.Mental) > 0.001f)
+				return Goal.Value == ExpectGoal.Raise ? a.Mental < b.Mental : a.Mental > b.Mental;
 			switch (Mode.Value)
 			{
 				case PickMode.Happiest:
@@ -609,6 +670,20 @@ namespace AutoConsumeMod
 			for (int i = 0; i < names.Length; i++)
 				if (GUILayout.Button(names[i], (int)Mode.Value == i ? sTabOn : sTab) && (int)Mode.Value != i) Mode.Value = (PickMode)i;
 			GUILayout.EndHorizontal();
+
+			GUILayout.Space(8f);
+			GUILayout.Label("EXPECTATIONS  (now " + Mathf.RoundToInt(ExpectationNow()) + ")", sHead);
+			GUILayout.Space(2f);
+			GUILayout.BeginHorizontal();
+			string[] gnames = { "OFF", "RAISE", "LOWER" };
+			for (int i = 0; i < gnames.Length; i++)
+				if (GUILayout.Button(gnames[i], (int)Goal.Value == i ? sTabOn : sTab) && (int)Goal.Value != i) Goal.Value = (ExpectGoal)i;
+			GUILayout.EndHorizontal();
+			if (Goal.Value != ExpectGoal.Off)
+			{
+				GoalExtra.Value = Check("Also top up before the limit", GoalExtra.Value);
+				GUILayout.Label(GoalReached() ? "Goal reached." : (Goal.Value == ExpectGoal.Raise ? "Using the nicest items until 100." : "Using the worst items until 0."), sValue);
+			}
 
 			GUILayout.Space(10f);
 			GUILayout.Label("USE WHEN THE BAR DROPS TO...", sHead);
