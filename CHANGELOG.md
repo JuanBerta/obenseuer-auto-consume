@@ -1,10 +1,11 @@
 ﻿# Changelog
 
-## 1.1.0 (not released yet)
+## 1.1.0
 - New: Expectations goal (Raise / Lower / Off, in the inventory panel and under [Expectations] in the config). Raise uses the items that push your expectation level up the most (the nicest ones) until it is at its maximum; Lower uses the ones that push it down the most (the worst ones) until it is at its minimum. These are the MAX_EXPECTATIONS and MIN_EXPECTATIONS achievements. While a goal is set it overrides the Pick setting.
 - Each item only moves the level a little, so with a goal set (UseExtraItems, on) food, drink and hygiene items are also used before the usual limit, whenever the bar is at or below TopUpBelow (85) and the item pulls the level toward the goal. NeverOverfillNeeds still applies. Cravings and substances are not topped up.
 - The panel shows your current expectation level.
 - Order of use made explicit: inventory and backpack first, then the Bank Inventory bank, and the bank only for a real need (never for a top-up).
+- Fixed: backpack items are used before the bank even when the game gives no slot data for them (they were skipped and the bank was used instead). One unit is moved into your inventory first, then used.
 
 ## 1.0.4
 - New: NeverOverfillNeeds (Safety, on by default). Auto Consume never uses an item that would take a need bar past 100 (satiety, hydration, rest or cleanliness). Eating or drinking past 100 spills into your bladder and bowels, so it now picks a smaller item or waits until there is room. Every bar the item touches counts, not only the one being served.

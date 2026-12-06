@@ -8,9 +8,14 @@ Gameplay
 Eats, drinks, uses soap, coffee, cigarettes or an empty bottle for you when a need hits the limit you set. Choose what goes first: soonest to spoil, happiest or unhappiest. Settings panel in the inventory.
 
 === FILE DESCRIPTION ===
-Obenseuer-AutoConsume-v1.0.4.rar : Auto Consume 1.0.4 for BepInEx 6. Extract into the Obenseuer folder.
+Obenseuer-AutoConsume-v1.1.0.rar : Auto Consume 1.1.0 for BepInEx 6. Extract into the Obenseuer folder.
 
 === CHANGELOG ===
+1.1.0
+- New: Expectations goal (Raise / Lower / Off) for the MAX_EXPECTATIONS and MIN_EXPECTATIONS achievements. Raise uses the items that push your expectation level up the most; Lower uses the worst ones. With a goal set, food, drink and hygiene items are also used before the usual limit when they pull the level toward the goal. The panel shows your current expectation level.
+- Order of use made explicit: inventory and backpack first, then the Bank Inventory bank, and the bank only for a real need (never for a top-up).
+- Fixed: backpack items are used before the bank even when the game gives no slot data for them (they were skipped and the bank was used instead).
+
 1.0.4
 - New: NeverOverfillNeeds (Safety, on by default). Auto Consume never uses an item that would take a need bar past 100 (satiety, hydration, rest or cleanliness), because eating or drinking past 100 spills into your bladder and bowels. It picks a smaller item or waits until there is room. Every bar the item touches counts, not only the one being served.
 1.0.3
