@@ -168,7 +168,14 @@ namespace AutoConsumeMod
 					if (items == null) items = ListItems();
 					if (healing == null) healing = HealingAvailable(items);
 					Cand best = FindBest(items, n, healing.Value);
-					// Order: inventory, then backpack (both in ListItems), then the bank (only for a real need, never for a top-up).
+					// Order: inventory, then backpack (both in ListItems; backpack slots without a UI object are fetched), then the bank (only for a real need, never for a top-up).
+					if (best == null && AtLimit(n, ps) && FetchFromBackpack(n, healing.Value))
+					{
+						try { Inventory.instance.UpdateAllSlots(); } catch (Exception) { }
+						items = ListItems();
+						best = FindBest(items, n, healing.Value);
+						if (best == null) return true;
+					}
 					if (best == null && UseBank.Value && AtLimit(n, ps) && FetchFromBank(n, healing.Value))
 					{
 						try { Inventory.instance.UpdateAllSlots(); } catch (Exception) { }
@@ -389,7 +396,22 @@ namespace AutoConsumeMod
 		/// except the game's per-slot CanUse (it needs the slot's item object); an item that still cannot be used waits 2 minutes before it is fetched again.</summary>
 		private bool FetchFromBank(Need need, bool healingAround)
 		{
-			Storage bank = BankOrNull();
+			return FetchFrom(BankOrNull(), bankCooldown, "the bank", need, healingAround);
+		}
+
+		private readonly Dictionary<int, float> packCooldown = new Dictionary<int, float>();
+
+		/// <summary>Backpack items whose slot has no UI object yet (the game only lists items through that) are invisible to ListItems.
+		/// Move one unit of the best one into the inventory, the same way the bank does. Runs before the bank.</summary>
+		private bool FetchFromBackpack(Need need, bool healingAround)
+		{
+			Storage pack = null;
+			try { pack = BackpackStorage.instance != null ? BackpackStorage.instance.GetStorage() : null; } catch (Exception) { }
+			return FetchFrom(pack, packCooldown, "the backpack", need, healingAround);
+		}
+
+		private bool FetchFrom(Storage bank, Dictionary<int, float> bankCooldown, string from, Need need, bool healingAround)
+		{
 			if (bank == null || bank.Slots == null) return false;
 			Cand bestCand = null; SlotController bestSlot = null;
 			foreach (SlotController sc in bank.Slots)
@@ -435,7 +457,7 @@ namespace AutoConsumeMod
 			stack.itemAmount -= 1;
 			if (stack.itemAmount <= 0) bestSlot.RemoveItem();
 			else if (bestSlot.slot != null) bestSlot.slot.UpdateSlot();
-			Logger.LogInfo("Auto Consume: took " + bestCand.Used.Title + " from the bank for " + need.Id + ".");
+			Logger.LogInfo("Auto Consume: took " + bestCand.Used.Title + " from " + from + " for " + need.Id + ".");
 			return true;
 		}
 
