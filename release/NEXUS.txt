@@ -8,9 +8,15 @@ Gameplay
 Eats, drinks, uses soap, coffee, cigarettes or an empty bottle for you when a need hits the limit you set. Choose what goes first: soonest to spoil, happiest or unhappiest. Settings panel in the inventory.
 
 === FILE DESCRIPTION ===
-Obenseuer-AutoConsume-v1.1.0.rar : Auto Consume 1.1.0 for BepInEx 6. Extract into the Obenseuer folder.
+Obenseuer-AutoConsume-v1.3.0.rar : Auto Consume 1.3.0 for BepInEx 6. Extract into the Obenseuer folder.
 
 === CHANGELOG ===
+1.3.0
+- Coffee safety: an energy item is never used if it would fill the rest bar past 100 (counting coffee still kicking in), and never while an earlier one is still working. Too much caffeine costs health in the game.
+- Energy: food and drinks that also give rest are picked first when you are tired (PreferEnergyBelow 70); StayAwake uses something that gives rest when the bar drops to 8 so you do not pass out. Both in the inventory panel.
+- New needs, off by default: Bleeding (bandages), Health (healing items), Mood (when depression is high) and Radiation (strong alcohol that clears radiation, only while blood alcohol is under 50).
+- New lists: NeverUse and UseFirst (item names separated by ;).
+- New pick modes: Cheapest and Worst quality.
 1.1.0
 - New: Expectations goal (Raise / Lower / Off) for the MAX_EXPECTATIONS and MIN_EXPECTATIONS achievements. Raise uses the items that push your expectation level up the most; Lower uses the worst ones. With a goal set, food, drink and hygiene items are also used before the usual limit when they pull the level toward the goal. The panel shows your current expectation level.
 - Order of use made explicit: inventory and backpack first, then the Bank Inventory bank, and the bank only for a real need (never for a top-up).
