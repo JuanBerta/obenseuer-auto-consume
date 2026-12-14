@@ -38,7 +38,7 @@ namespace AutoConsumeMod
 	/// the one that spoils first, the one that makes you happiest, or the one that makes you feel worst.
 	/// Items that hurt (take health, cause bleeding) are only used while the inventory also holds something that heals.
 	/// </summary>
-	[BepInPlugin("JuanBerta.Obenseuer.AutoConsume", "Auto Consume", "1.1.0")]
+	[BepInPlugin("JuanBerta.Obenseuer.AutoConsume", "Auto Consume", "1.2.0")]
 	public class AutoConsumePlugin : BaseUnityPlugin
 	{
 		internal sealed class Need
@@ -80,6 +80,10 @@ namespace AutoConsumeMod
 			StolenUnwitnessed = Config.Bind("Safety", "StolenOnlyWhenUnwitnessed", true, "Using stolen goods in front of a witness is a crime, so stolen items are only used while nobody can see you. Off = they are used even when seen.");
 			UseBank = Config.Bind("Bank", "UseBankInventory", true, "When nothing suitable is in your inventory or backpack, take one item from the Bank Inventory mod's bank and use it. Needs the Bank Inventory mod; does nothing without it. Your own items are always used first.");
 			NoOverfill = Config.Bind("Safety", "NeverOverfillNeeds", true, "Never use an item that would push a need bar over 100 (satiety, hydration, rest or cleanliness): eating or drinking past 100 fills your bladder and bowels instead. Off = the item may waste part of its effect.");
+			PreferEnergy = Config.Bind("Energy", "PreferEnergyFoodAndDrinks", true, "When your rest bar is at or below PreferEnergyBelow, food and drinks that also give rest (coffee, energy drinks...) are picked first for hunger and thirst, the most rest first.");
+			PreferEnergyBelow = Config.Bind("Energy", "PreferEnergyBelow", 70f, new ConfigDescription("Rest bar (as in the HUD) at or below which energy food and drinks are preferred.", new AcceptableValueRange<float>(0f, 100f)));
+			StayAwake = Config.Bind("Energy", "StayAwake", true, "Postpone sleep: when the rest bar drops to StayAwakeBelow, use something that gives rest even if the Rest need is switched off or it would overfill the bar, so you do not pass out. Looks in the inventory, the backpack and the bank.");
+			StayAwakeBelow = Config.Bind("Energy", "StayAwakeBelow", 8f, new ConfigDescription("Rest bar at or below which StayAwake steps in (you pass out when it reaches 0).", new AcceptableValueRange<float>(0f, 50f)));
 			Notify = Config.Bind("General", "Notifications", true, "Show a notification for each item used.");
 			ShowPanel = Config.Bind("General", "InventoryPanel", true, "Show the Auto Consume settings panel while the inventory is open.");
 
@@ -142,6 +146,13 @@ namespace AutoConsumeMod
 
 		// ---- one check ---------------------------------------------------------------------------------------------
 
+		internal static ConfigEntry<bool> PreferEnergy, StayAwake;
+		internal static ConfigEntry<float> PreferEnergyBelow, StayAwakeBelow;
+		private static bool exhausted;     // StayAwake is stepping in this check
+		private static string picking;     // the need being picked for (Better uses it)
+
+		private static float RestBar(PlayerStats ps) { return 100f - ps.tiredness.currentStatus; }
+
 		private sealed class Cand
 		{
 			public ItemData Data;
@@ -160,9 +171,10 @@ namespace AutoConsumeMod
 				PlayerStats ps = PlayerStats.instance;
 				List<ItemData> items = null;
 				bool? healing = null;
+				exhausted = StayAwake.Value && RestBar(ps) <= StayAwakeBelow.Value;
 				foreach (Need n in Needs)
 				{
-					if (!n.On.Value) continue;
+					if (!n.On.Value && !(exhausted && n.Id == "Tiredness")) continue;
 					if (!Triggered(n, ps)) continue;
 					if (n.Id == "Bladder") { if (RelieveBladder()) return true; continue; }
 					if (items == null) items = ListItems();
@@ -196,6 +208,7 @@ namespace AutoConsumeMod
 
 		internal static bool Triggered(Need n, PlayerStats ps)
 		{
+			if (exhausted && n.Id == "Tiredness") return true;
 			float v = n.Value(ps);
 			if (n.Craving) return v >= n.Limit.Value;
 			float limit = n.Limit.Value;
@@ -205,6 +218,7 @@ namespace AutoConsumeMod
 
 		private static bool AtLimit(Need n, PlayerStats ps)
 		{
+			if (exhausted && n.Id == "Tiredness") return true;
 			float v = n.Value(ps);
 			return n.Craving ? v >= n.Limit.Value : v <= n.Limit.Value;
 		}
@@ -325,7 +339,7 @@ namespace AutoConsumeMod
 			if (c.SpecialEffectName == ItemConsumable.SpecialEffect.SleepingPills || c.SpecialEffectName == ItemConsumable.SpecialEffect.Laxative || c.SpecialEffectName == ItemConsumable.SpecialEffect.Radiation) return false;
 			if (!addiction && IsSubstance(c)) return false;                  // no beer for hunger, no cigarette for tiredness
 			if (Harmful(c) && !(HarmfulIfHealing.Value && healingAround)) return false;
-			if (NoOverfill.Value && Overfills(c, ps)) return false;
+			if (NoOverfill.Value && Overfills(c, ps) && !(exhausted && need.Id == "Tiredness")) return false;
 			if (need.Id == "Hunger" || need.Id == "Thirst")
 			{
 				float after = ps.hungerAndThirst.GetToiletNeedAfter(c);   // do not eat yourself into the toilet
@@ -351,6 +365,7 @@ namespace AutoConsumeMod
 
 		private Cand FindBest(List<ItemData> items, Need need, bool healingAround)
 		{
+			picking = need.Id;
 			Cand best = null;
 			foreach (ItemData d in items)
 			{
@@ -412,6 +427,7 @@ namespace AutoConsumeMod
 
 		private bool FetchFrom(Storage bank, Dictionary<int, float> bankCooldown, string from, Need need, bool healingAround)
 		{
+			picking = need.Id;
 			if (bank == null || bank.Slots == null) return false;
 			Cand bestCand = null; SlotController bestSlot = null;
 			foreach (SlotController sc in bank.Slots)
@@ -463,6 +479,16 @@ namespace AutoConsumeMod
 
 		private static bool Better(Cand a, Cand b)
 		{
+			// Tired: for hunger and thirst, food and drinks that also give rest come first (the most rest first)
+			try
+			{
+				if (PreferEnergy.Value && (picking == "Hunger" || picking == "Thirst") && RestBar(PlayerStats.instance) <= PreferEnergyBelow.Value)
+				{
+					float ra = Math.Max(0f, -a.Consumable.Tiredness), rb = Math.Max(0f, -b.Consumable.Tiredness);
+					if (Math.Abs(ra - rb) > 0.001f) return ra > rb;
+				}
+			}
+			catch (Exception) { }
 			// Each use moves the expectation level toward a value set by the item's mood number (the game's
 			// CalculateNewExpectationLevel): a nicer item (lower number) pulls it up, a worse one pulls it down.
 			if (GoalActive() && Math.Abs(a.Mental - b.Mental) > 0.001f)

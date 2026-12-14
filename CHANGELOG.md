@@ -1,5 +1,9 @@
 ﻿# Changelog
 
+## 1.2.0
+- New [Energy] settings. PreferEnergyFoodAndDrinks (on): when your rest bar is at or below PreferEnergyBelow (70), food and drinks that also give rest (coffee, energy drinks...) are picked first for hunger and thirst.
+- StayAwake (on): postpones sleep. When the rest bar drops to StayAwakeBelow (8), something that gives rest is used even if the Rest need is off or it would overfill the bar, from the inventory, backpack or bank, so you do not pass out.
+
 ## 1.1.0
 - New: Expectations goal (Raise / Lower / Off, in the inventory panel and under [Expectations] in the config). Raise uses the items that push your expectation level up the most (the nicest ones) until it is at its maximum; Lower uses the ones that push it down the most (the worst ones) until it is at its minimum. These are the MAX_EXPECTATIONS and MIN_EXPECTATIONS achievements. While a goal is set it overrides the Pick setting.
 - Each item only moves the level a little, so with a goal set (UseExtraItems, on) food, drink and hygiene items are also used before the usual limit, whenever the bar is at or below TopUpBelow (85) and the item pulls the level toward the goal. NeverOverfillNeeds still applies. Cravings and substances are not topped up.
