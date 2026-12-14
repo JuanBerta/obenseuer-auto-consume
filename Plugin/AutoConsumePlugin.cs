@@ -22,7 +22,9 @@ namespace AutoConsumeMod
 	{
 		SoonestToSpoil,
 		Happiest,
-		Unhappiest
+		Unhappiest,
+		Cheapest,
+		LowestQuality
 	}
 
 	public enum ExpectGoal
@@ -38,7 +40,7 @@ namespace AutoConsumeMod
 	/// the one that spoils first, the one that makes you happiest, or the one that makes you feel worst.
 	/// Items that hurt (take health, cause bleeding) are only used while the inventory also holds something that heals.
 	/// </summary>
-	[BepInPlugin("JuanBerta.Obenseuer.AutoConsume", "Auto Consume", "1.2.0")]
+	[BepInPlugin("JuanBerta.Obenseuer.AutoConsume", "Auto Consume", "1.3.0")]
 	public class AutoConsumePlugin : BaseUnityPlugin
 	{
 		internal sealed class Need
@@ -84,14 +86,22 @@ namespace AutoConsumeMod
 			PreferEnergyBelow = Config.Bind("Energy", "PreferEnergyBelow", 70f, new ConfigDescription("Rest bar (as in the HUD) at or below which energy food and drinks are preferred.", new AcceptableValueRange<float>(0f, 100f)));
 			StayAwake = Config.Bind("Energy", "StayAwake", true, "Postpone sleep: when the rest bar drops to StayAwakeBelow, use something that gives rest even if the Rest need is switched off or it would overfill the bar, so you do not pass out. Looks in the inventory, the backpack and the bank.");
 			StayAwakeBelow = Config.Bind("Energy", "StayAwakeBelow", 8f, new ConfigDescription("Rest bar at or below which StayAwake steps in (you pass out when it reaches 0).", new AcceptableValueRange<float>(0f, 50f)));
+			NeverUse = Config.Bind("Lists", "NeverUse", "", "Item names that are never used, separated by ; (for example: Rich Whiskey;Gold Duck). Names as shown in the game, any case.");
+			UseFirst = Config.Bind("Lists", "UseFirst", "", "Item names that are used before anything else that fits, separated by ;.");
+			RadiationAlcohol = Config.Bind("Radiation", "UseAlcoholForRadiation", true, "The drinks that clear radiation in this game are strong alcohol (vodka, moonshine, whiskey...). On = the Radiation need may use them, but only while your blood alcohol is below RadiationMaxAlcohol.");
+			RadiationMaxAlcohol = Config.Bind("Radiation", "RadiationMaxAlcohol", 50f, new ConfigDescription("Blood alcohol (0-100, you pass out above 100) at or above which no alcohol is used for radiation.", new AcceptableValueRange<float>(0f, 95f)));
 			Notify = Config.Bind("General", "Notifications", true, "Show a notification for each item used.");
 			ShowPanel = Config.Bind("General", "InventoryPanel", true, "Show the Auto Consume settings panel while the inventory is open.");
 
 			// The numbers match the HUD bars (higher = better), so "limit 50" means "when the bar drops to 50".
+			AddNeed("Bleeding", "Bleeding (bandages)", 10f, true, st => st.health.Bleeding, false);
+			AddNeed("Health", "Health (healing items)", 50f, false, st => st.health.currentStatus, false);
 			AddNeed("Hunger", "Satiety (food)", 50f, false, st => 100f - st.hungerAndThirst.Hunger);
 			AddNeed("Thirst", "Hydration (drinks)", 50f, false, st => 100f - st.hungerAndThirst.Thirst);
 			AddNeed("Tiredness", "Rest (coffee and the like)", 25f, false, st => 100f - st.tiredness.currentStatus);
 			AddNeed("Hygiene", "Cleanliness (hygiene items)", 50f, false, st => st.hygiene.Hygiene);
+			AddNeed("Mood", "Mood (depression, nice items)", 70f, true, st => st.mentalHealth.currentStatus, false);
+			AddNeed("Radiation", "Radiation dose (anti-radiation drinks)", 60f, true, st => Mathf.Clamp(st.radiation.Dose / Mathf.Max(1f, st.radiation.DoseDamageThreshold) * 100f, 0f, 100f), false);
 			AddNeed("Bladder", "Toilet reserve (into a bottle)", 15f, false, st => 100f - st.hungerAndThirst.Bladder);
 			AddNeed("Alcohol", "Alcohol craving", 90f, true, st => st.addictions.AlcoholNeed);
 			AddNeed("Smoking", "Smoking craving", 90f, true, st => st.addictions.SmokingNeed);
@@ -103,10 +113,10 @@ namespace AutoConsumeMod
 			Logger.LogInfo("Auto Consume loaded.");
 		}
 
-		private void AddNeed(string id, string label, float limit, bool craving, Func<PlayerStats, float> value)
+		private void AddNeed(string id, string label, float limit, bool craving, Func<PlayerStats, float> value, bool on = true)
 		{
 			var n = new Need { Id = id, Label = label, Craving = craving, Value = value };
-			n.On = Config.Bind("Needs", id + "Enabled", true, "Serve this need automatically.");
+			n.On = Config.Bind("Needs", id + "Enabled", on, "Serve this need automatically.");
 			string d = craving ? "Use something when the craving reaches this value (0-100)." : "Use something when the bar shown in the HUD drops to this value or below (0-100).";
 			n.Limit = Config.Bind("Needs", id + (craving ? "UseAbove" : "UseBelow"), limit, new ConfigDescription(d, new AcceptableValueRange<float>(0f, 100f)));
 			Needs.Add(n);
@@ -146,7 +156,9 @@ namespace AutoConsumeMod
 
 		// ---- one check ---------------------------------------------------------------------------------------------
 
-		internal static ConfigEntry<bool> PreferEnergy, StayAwake;
+		internal static ConfigEntry<bool> PreferEnergy, StayAwake, RadiationAlcohol;
+		internal static ConfigEntry<string> NeverUse, UseFirst;
+		internal static ConfigEntry<float> RadiationMaxAlcohol;
 		internal static ConfigEntry<float> PreferEnergyBelow, StayAwakeBelow;
 		private static bool exhausted;     // StayAwake is stepping in this check
 		private static string picking;     // the need being picked for (Better uses it)
@@ -161,6 +173,27 @@ namespace AutoConsumeMod
 			public float Left;      // hours until it spoils (bigger = lasts)
 			public float Mental;    // game's mood number: lower = happier
 			public int Value;
+			public bool First;      // on the UseFirst list
+			public float Quality = 1f;
+		}
+
+		private static bool InList(ConfigEntry<string> list, Item a, Item b)
+		{
+			string t = list.Value;
+			if (string.IsNullOrEmpty(t)) return false;
+			foreach (string part in t.Split(';'))
+			{
+				string n = part.Trim();
+				if (n.Length == 0) continue;
+				if ((a != null && string.Equals(a.Title, n, StringComparison.OrdinalIgnoreCase)) || (b != null && string.Equals(b.Title, n, StringComparison.OrdinalIgnoreCase))) return true;
+			}
+			return false;
+		}
+
+		private static float QualityOf(object[] meta)
+		{
+			try { ItemQualityData q = meta != null ? ItemMetaUtilities.GetMetaOfType<ItemQualityData>(meta) : null; return q != null ? q.quality : 1f; }
+			catch (Exception) { return 1f; }
 		}
 
 		/// <summary>Uses one item (or relieves the bladder). False when nothing was needed or nothing suitable exists.</summary>
@@ -315,6 +348,10 @@ namespace AutoConsumeMod
 				case "Hunger": return c.GetFood() > 0f;
 				case "Thirst": return c.GetDrink() > 0f;
 				case "Tiredness": return c.Tiredness < 0f;
+				case "Health": return c.GetHealth() > 0f;
+				case "Bleeding": return c.GetBleeding() < 0f;
+				case "Mood": return c.Depression < 0f;
+				case "Radiation": return c.SpecialEffectName == ItemConsumable.SpecialEffect.Radiation && c.SpecialEffectAmount < 0f;
 				case "Hygiene": return c.GetHygiene() > 0f;
 				case "Alcohol": return c.GetAlcohol() > 0f;
 				case "Smoking": return c.GetNicotine() > 0f;
@@ -336,8 +373,11 @@ namespace AutoConsumeMod
 			PlayerStats ps = PlayerStats.instance;
 			if (!ServesNeed(c, need.Id)) return false;
 			if (c.Type == ItemConsumable.ConsumableType.Container || c.Type == ItemConsumable.ConsumableType.Slaughter) return false;
-			if (c.SpecialEffectName == ItemConsumable.SpecialEffect.SleepingPills || c.SpecialEffectName == ItemConsumable.SpecialEffect.Laxative || c.SpecialEffectName == ItemConsumable.SpecialEffect.Radiation) return false;
-			if (!addiction && IsSubstance(c)) return false;                  // no beer for hunger, no cigarette for tiredness
+			bool radCure = need.Id == "Radiation";
+			if (c.SpecialEffectName == ItemConsumable.SpecialEffect.SleepingPills || c.SpecialEffectName == ItemConsumable.SpecialEffect.Laxative || (c.SpecialEffectName == ItemConsumable.SpecialEffect.Radiation && !radCure)) return false;
+			if (radCure && c.GetAlcohol() > 0f && (!RadiationAlcohol.Value || ps.alcohol.AlcoholInBlood + ps.alcohol.AlcoholDrunk + c.GetAlcohol() >= RadiationMaxAlcohol.Value)) return false;
+			if (!addiction && !(radCure && RadiationAlcohol.Value) && IsSubstance(c)) return false;
+			if (!CaffeineSafe(c, ps)) return false;                          // never: it can stop your heart                  // no beer for hunger, no cigarette for tiredness
 			if (Harmful(c) && !(HarmfulIfHealing.Value && healingAround)) return false;
 			if (NoOverfill.Value && Overfills(c, ps) && !(exhausted && need.Id == "Tiredness")) return false;
 			if (need.Id == "Hunger" || need.Id == "Thirst")
@@ -346,6 +386,24 @@ namespace AutoConsumeMod
 				if (after > 90f && after > Math.Max(ps.hungerAndThirst.Bladder, ps.hungerAndThirst.Bowel)) return false;
 			}
 			return true;
+		}
+
+		// Too much coffee: rest above the top of the bar (tiredness below -100) with more still kicking in costs health
+		// (PlayerStatsTiredness.UpdateStats), and every bit of extra rest is owed back later as sleep debt. Count what is
+		// still being absorbed (tirednessToAdd) plus the whole effect of this item, and never go past a full rest bar.
+		// While an earlier energy item is still kicking in, no new one is used. This rule is not switched off by anything.
+		internal static bool CaffeineSafe(ItemConsumable c, PlayerStats ps)
+		{
+			try
+			{
+				bool energy = c.Tiredness < 0f || (c.SpecialEffectName == ItemConsumable.SpecialEffect.Coffee && c.SpecialEffectAmount > 0f);
+				if (!energy) return true;
+				PlayerStatsTiredness t = ps.tiredness;
+				if (t.tirednessToAdd < -1f) return false;
+				float extra = (c.Tiredness < 0f ? c.Tiredness : 0f) - (c.SpecialEffectName == ItemConsumable.SpecialEffect.Coffee ? Math.Abs(c.SpecialEffectAmount) * 0.0025f : 0f);
+				return t.currentStatus + t.tirednessToAdd + extra >= 0f;
+			}
+			catch (Exception) { return true; }
 		}
 
 		// True when using the item would take a need bar past 100: the extra food or drink would spill into the toilet needs
@@ -371,13 +429,13 @@ namespace AutoConsumeMod
 			{
 				Item used; object[] meta;
 				ItemConsumable c = ConsumableOf(d, out used, out meta);
-				if (c == null || !Suitable(c, need, healingAround)) continue;
+				if (c == null || !Suitable(c, need, healingAround) || InList(NeverUse, used, d.item)) continue;
 				ItemPerishabledata p = meta != null ? ItemMetaUtilities.GetMetaOfType<ItemPerishabledata>(meta) : null;
 				var cand = new Cand
 				{
 					Data = d, Consumable = c, Used = used, Value = used.Value,
 					Left = p == null ? float.MaxValue : p.integrity / Mathf.Max(0.0001f, p.integrityLossPerHour),
-					Mental = c.GetMentalHealt(used.ID, p)
+					Mental = c.GetMentalHealt(used.ID, p), First = InList(UseFirst, used, d.item), Quality = QualityOf(meta)
 				};
 				if (best == null || Better(cand, best)) best = cand;
 			}
@@ -453,13 +511,13 @@ namespace AutoConsumeMod
 				ItemConsumable c = used.FirstAction as ItemConsumable;
 				if (c == null) continue;
 				c.meta = usedMeta;
-				if (!Suitable(c, need, healingAround)) continue;
+				if (!Suitable(c, need, healingAround) || InList(NeverUse, used, item)) continue;
 				ItemPerishabledata p = usedMeta != null ? ItemMetaUtilities.GetMetaOfType<ItemPerishabledata>(usedMeta) : null;
 				var cand = new Cand
 				{
 					Consumable = c, Used = used, Value = used.Value,
 					Left = p == null ? float.MaxValue : p.integrity / Mathf.Max(0.0001f, p.integrityLossPerHour),
-					Mental = c.GetMentalHealt(used.ID, p)
+					Mental = c.GetMentalHealt(used.ID, p), First = InList(UseFirst, used, item), Quality = QualityOf(meta)
 				};
 				if (bestCand == null || Better(cand, bestCand)) { bestCand = cand; bestSlot = sc; }
 			}
@@ -479,6 +537,7 @@ namespace AutoConsumeMod
 
 		private static bool Better(Cand a, Cand b)
 		{
+			if (a.First != b.First) return a.First;   // the UseFirst list beats everything
 			// Tired: for hunger and thirst, food and drinks that also give rest come first (the most rest first)
 			try
 			{
@@ -500,6 +559,12 @@ namespace AutoConsumeMod
 					break;
 				case PickMode.Unhappiest:
 					if (Math.Abs(a.Mental - b.Mental) > 0.001f) return a.Mental > b.Mental;
+					break;
+				case PickMode.Cheapest:
+					if (a.Value != b.Value) return a.Value < b.Value;
+					break;
+				case PickMode.LowestQuality:
+					if (Math.Abs(a.Quality - b.Quality) > 0.001f) return a.Quality < b.Quality;
 					break;
 			}
 			if (Math.Abs(a.Left - b.Left) > 0.001f) return a.Left < b.Left;   // spoils first
@@ -682,6 +747,8 @@ namespace AutoConsumeMod
 			return value;
 		}
 
+		private static int Count(string t) { int n = 0; if (!string.IsNullOrEmpty(t)) foreach (string p in t.Split(';')) if (p.Trim().Length > 0) n++; return n; }
+
 		private float LimitSlider(float v, float current)
 		{
 			Rect r = GUILayoutUtility.GetRect(10f, 16f, GUILayout.ExpandWidth(true));
@@ -718,6 +785,28 @@ namespace AutoConsumeMod
 			for (int i = 0; i < names.Length; i++)
 				if (GUILayout.Button(names[i], (int)Mode.Value == i ? sTabOn : sTab) && (int)Mode.Value != i) Mode.Value = (PickMode)i;
 			GUILayout.EndHorizontal();
+			GUILayout.BeginHorizontal();
+			string[] names2 = { "CHEAPEST", "WORST QUALITY" };
+			for (int i = 0; i < names2.Length; i++)
+				if (GUILayout.Button(names2[i], (int)Mode.Value == i + 3 ? sTabOn : sTab) && (int)Mode.Value != i + 3) Mode.Value = (PickMode)(i + 3);
+			GUILayout.EndHorizontal();
+			if (!string.IsNullOrEmpty(NeverUse.Value) || !string.IsNullOrEmpty(UseFirst.Value))
+				GUILayout.Label("Lists (config): never " + Count(NeverUse.Value) + ", first " + Count(UseFirst.Value), sValue);
+
+			GUILayout.Space(8f);
+			GUILayout.Label("ENERGY  (rest " + Mathf.RoundToInt(PlayerStats.instance != null ? RestBar(PlayerStats.instance) : 0f) + ")", sHead);
+			GUILayout.Space(2f);
+			GUILayout.BeginHorizontal();
+			PreferEnergy.Value = Check("Energy food/drink when tired", PreferEnergy.Value);
+			if (PreferEnergy.Value) GUILayout.Label("below " + Mathf.RoundToInt(PreferEnergyBelow.Value), sValue, GUILayout.Width(86f));
+			GUILayout.EndHorizontal();
+			if (PreferEnergy.Value) PreferEnergyBelow.Value = LimitSlider(PreferEnergyBelow.Value, PlayerStats.instance != null ? RestBar(PlayerStats.instance) : 0f);
+			GUILayout.BeginHorizontal();
+			StayAwake.Value = Check("Stay awake (don't pass out)", StayAwake.Value);
+			if (StayAwake.Value) GUILayout.Label("below " + Mathf.RoundToInt(StayAwakeBelow.Value), sValue, GUILayout.Width(86f));
+			GUILayout.EndHorizontal();
+			if (StayAwake.Value) StayAwakeBelow.Value = Mathf.Min(50f, LimitSlider(StayAwakeBelow.Value, PlayerStats.instance != null ? RestBar(PlayerStats.instance) : 0f));
+			GUILayout.Label("Never more coffee than fills the rest bar.", sValue);
 
 			GUILayout.Space(8f);
 			GUILayout.Label("EXPECTATIONS  (now " + Mathf.RoundToInt(ExpectationNow()) + ")", sHead);

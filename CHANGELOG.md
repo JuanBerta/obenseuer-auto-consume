@@ -1,5 +1,12 @@
 ﻿# Changelog
 
+## 1.3.0
+- Coffee safety: an energy item (coffee, energy drinks) is never used if it would fill the rest bar past 100, counting what earlier coffee is still adding, and never while an earlier one is still kicking in. In the game, too much caffeine costs health. Nothing switches this rule off, not even StayAwake.
+- New needs, off by default (switch them on in the panel): Bleeding (bandages), Health (healing items), Mood (nice items when depression is high) and Radiation (the drinks that clear radiation; in this game these are strong alcohol, used only while blood alcohol is under RadiationMaxAlcohol, 50).
+- New [Lists]: NeverUse and UseFirst, item names separated by ;. Never-used items are skipped everywhere (inventory, backpack, bank); UseFirst items beat every other rule.
+- New pick modes: Cheapest (lowest value first, keeps valuables) and LowestQuality (worst quality first, keeps the good ones to sell).
+- The Energy settings (prefer energy food and drinks, stay awake) are in the inventory panel now.
+
 ## 1.2.0
 - New [Energy] settings. PreferEnergyFoodAndDrinks (on): when your rest bar is at or below PreferEnergyBelow (70), food and drinks that also give rest (coffee, energy drinks...) are picked first for hunger and thirst.
 - StayAwake (on): postpones sleep. When the rest bar drops to StayAwakeBelow (8), something that gives rest is used even if the Rest need is off or it would overfill the bar, from the inventory, backpack or bank, so you do not pass out.
