@@ -40,7 +40,7 @@ namespace AutoConsumeMod
 	/// the one that spoils first, the one that makes you happiest, or the one that makes you feel worst.
 	/// Items that hurt (take health, cause bleeding) are only used while the inventory also holds something that heals.
 	/// </summary>
-	[BepInPlugin("JuanBerta.Obenseuer.AutoConsume", "Auto Consume", "1.3.0")]
+	[BepInPlugin("JuanBerta.Obenseuer.AutoConsume", "Auto Consume", "1.4.0")]
 	public class AutoConsumePlugin : BaseUnityPlugin
 	{
 		internal sealed class Need
@@ -228,6 +228,18 @@ namespace AutoConsumeMod
 						best = FindBest(items, n, healing.Value);
 						if (best == null) return true;   // it is in the inventory now; the next check picks it up
 					}
+					// Happiest / Raise: do not use the item at hand when a happier one waits in the backpack or the bank. Fetch that one
+					// into the inventory instead (the next check uses it). Only for a real need, like the other fetches.
+					if (best != null && WantsHappiest() && AtLimit(n, ps))
+					{
+						bool fetched = FetchFrom(PackOrNull(), packCooldown, "the backpack", n, healing.Value, best)
+							|| (UseBank.Value && FetchFrom(BankOrNull(), bankCooldown, "the bank", n, healing.Value, best));
+						if (fetched)
+						{
+							try { Inventory.instance.UpdateAllSlots(); } catch (Exception) { }
+							return true;
+						}
+					}
 					if (best == null) continue;
 					// A top-up before the real limit is only worth it when this item moves the expectation level the way the goal wants.
 					if (!AtLimit(n, ps) && !Pulls(best)) continue;
@@ -268,6 +280,33 @@ namespace AutoConsumeMod
 				return Goal.Value == ExpectGoal.Raise ? target > now + 0.05f : target < now - 0.05f;
 			}
 			catch (Exception) { return false; }
+		}
+
+		/// <summary>True while the pick should lean on mood: Happiest mode, or the Expectations goal Raise.</summary>
+		private static bool WantsHappiest()
+		{
+			return Mode.Value == PickMode.Happiest || Goal.Value == ExpectGoal.Raise;
+		}
+
+		/// <summary>One use of this item would pull the expectation level down (the game's CalculateNewExpectationLevel).</summary>
+		private static bool Lowers(Cand c)
+		{
+			try
+			{
+				float raw = c.Mental - PlayerStatsMentalHealth.expectationOffset;
+				float target = Mathf.Clamp(50f - raw / 1.5f * 50f, 0f, 100f);
+				return target < ExpectationNow() - 0.05f;
+			}
+			catch (Exception) { return false; }
+		}
+
+		/// <summary>With Happiest or Raise set, an item that makes you unhappy ("bad" or worse in the game's tooltip) is never used;
+		/// with Raise, neither is one that would lower the expectation level. Switch to another mode to use them.</summary>
+		private static bool Avoided(Cand c)
+		{
+			if (!WantsHappiest()) return false;
+			if (c.Mental > ToolTip.bad) return true;
+			return Goal.Value == ExpectGoal.Raise && Lowers(c);
 		}
 
 		/// <summary>The game's expectation level (0-100). The achievements need above 99.75 (max) or below 0.25 (min).</summary>
@@ -437,6 +476,7 @@ namespace AutoConsumeMod
 					Left = p == null ? float.MaxValue : p.integrity / Mathf.Max(0.0001f, p.integrityLossPerHour),
 					Mental = c.GetMentalHealt(used.ID, p), First = InList(UseFirst, used, d.item), Quality = QualityOf(meta)
 				};
+				if (Avoided(cand)) continue;
 				if (best == null || Better(cand, best)) best = cand;
 			}
 			return best;
@@ -478,12 +518,15 @@ namespace AutoConsumeMod
 		/// Move one unit of the best one into the inventory, the same way the bank does. Runs before the bank.</summary>
 		private bool FetchFromBackpack(Need need, bool healingAround)
 		{
-			Storage pack = null;
-			try { pack = BackpackStorage.instance != null ? BackpackStorage.instance.GetStorage() : null; } catch (Exception) { }
-			return FetchFrom(pack, packCooldown, "the backpack", need, healingAround);
+			return FetchFrom(PackOrNull(), packCooldown, "the backpack", need, healingAround);
 		}
 
-		private bool FetchFrom(Storage bank, Dictionary<int, float> bankCooldown, string from, Need need, bool healingAround)
+		private static Storage PackOrNull()
+		{
+			try { return BackpackStorage.instance != null ? BackpackStorage.instance.GetStorage() : null; } catch (Exception) { return null; }
+		}
+
+		private bool FetchFrom(Storage bank, Dictionary<int, float> bankCooldown, string from, Need need, bool healingAround, Cand beat = null)
 		{
 			picking = need.Id;
 			if (bank == null || bank.Slots == null) return false;
@@ -519,6 +562,8 @@ namespace AutoConsumeMod
 					Left = p == null ? float.MaxValue : p.integrity / Mathf.Max(0.0001f, p.integrityLossPerHour),
 					Mental = c.GetMentalHealt(used.ID, p), First = InList(UseFirst, used, item), Quality = QualityOf(meta)
 				};
+				if (Avoided(cand)) continue;
+				if (beat != null && !(cand.Mental < beat.Mental - 0.001f)) continue;   // only a happier item is worth fetching over the one at hand
 				if (bestCand == null || Better(cand, bestCand)) { bestCand = cand; bestSlot = sc; }
 			}
 			if (bestSlot == null) return false;

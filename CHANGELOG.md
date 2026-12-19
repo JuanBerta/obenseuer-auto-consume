@@ -1,5 +1,9 @@
 ﻿# Changelog
 
+## 1.4.0
+- Pick Happiest and the Expectations goal Raise now wait for the best option: if a happier item is in the backpack or the bank, it is fetched into the inventory and used instead of a worse one you are carrying (only when the need is at its limit).
+- With Happiest or Raise, items that make you unhappy (rated "bad" or worse in the game's tooltip) are never used, and with Raise neither are items that would lower your expectation level. Change the pick mode to use them. This applies to the inventory, the backpack and the bank.
+
 ## 1.3.0
 - Coffee safety: an energy item (coffee, energy drinks) is never used if it would fill the rest bar past 100, counting what earlier coffee is still adding, and never while an earlier one is still kicking in. In the game, too much caffeine costs health. Nothing switches this rule off, not even StayAwake.
 - New needs, off by default (switch them on in the panel): Bleeding (bandages), Health (healing items), Mood (nice items when depression is high) and Radiation (the drinks that clear radiation; in this game these are strong alcohol, used only while blood alcohol is under RadiationMaxAlcohol, 50).
