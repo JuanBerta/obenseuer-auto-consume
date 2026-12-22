@@ -18,7 +18,7 @@ A BepInEx 6 mod for Obenseuer that uses food, drinks, coffee, hygiene items, cig
 | Toilet reserve | at 15 or below | pees into an empty bottle (waits if someone can see you) |
 | Alcohol, smoking, mushroom craving | at 90 or above | the matching item |
 
-- **Which item first** (changeable in game): the one that spoils first, the one that makes you happiest, or the one that makes you feel worst.
+- **Which item first** (changeable in game): the one that spoils first, the one that makes you happiest, the one that makes you feel worst, or **Keep expectations**: items that hold your expectation level where it is (the plainest one that does, to save the nicer ones), and items that lower it only when there is nothing else in the inventory, backpack or bank.
 - **Expectations goal** (Off / Raise / Lower, in the panel): Raise picks the nicest items until your expectation level is at its maximum, Lower picks the worst until it is at its minimum (the MAX_EXPECTATIONS and MIN_EXPECTATIONS achievements). It also tops up food, drink and hygiene before the usual limit (`UseExtraItems`, `TopUpBelow`), since each item moves the level only a little. Lower makes you feel worse on purpose.
 - **Order:** your inventory and backpack first, then the Bank Inventory bank, only for a real need.
 - **Stolen goods:** used by default (`UseStolenItems`); turn it off to leave them alone. Using them in front of a witness is a crime, so they are only used while nobody sees you (`StolenOnlyWhenUnwitnessed`).

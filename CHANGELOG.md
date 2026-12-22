@@ -1,5 +1,8 @@
 ﻿# Changelog
 
+## 1.5.0
+- New pick mode: Keep expectations. It uses items that hold your expectation level where it is, taking the plainest one that does so to save the nicer ones. Items that lower it (and unhappy items) are only used when there is nothing else, after looking in the backpack and the bank.
+
 ## 1.4.1
 - Expectations goal Lower now works with Pick set to Happiest: the goal wins, so unhappy items are used.
 - Expectations goal Raise (with "Also top up before the limit" on) now uses nice mood items even while you feel fine. Before, they were only used when you were depressed. This goes through nice items faster; switch the Mood need off to keep them.

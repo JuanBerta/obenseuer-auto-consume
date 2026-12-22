@@ -24,7 +24,8 @@ namespace AutoConsumeMod
 		Happiest,
 		Unhappiest,
 		Cheapest,
-		LowestQuality
+		LowestQuality,
+		KeepLevel
 	}
 
 	public enum ExpectGoal
@@ -40,7 +41,7 @@ namespace AutoConsumeMod
 	/// the one that spoils first, the one that makes you happiest, or the one that makes you feel worst.
 	/// Items that hurt (take health, cause bleeding) are only used while the inventory also holds something that heals.
 	/// </summary>
-	[BepInPlugin("JuanBerta.Obenseuer.AutoConsume", "Auto Consume", "1.4.1")]
+	[BepInPlugin("JuanBerta.Obenseuer.AutoConsume", "Auto Consume", "1.5.0")]
 	public class AutoConsumePlugin : BaseUnityPlugin
 	{
 		internal sealed class Need
@@ -72,7 +73,7 @@ namespace AutoConsumeMod
 			Instance = this;
 			AutoOn = Config.Bind("General", "AutoConsume", true, "Check your needs on its own every few seconds. Off = only the hotkey uses items.");
 			Hotkey = Config.Bind("General", "Hotkey", new KeyboardShortcut(KeyCode.F9, KeyCode.LeftShift), "Check your needs right now and keep going until every need over its limit is served (or nothing suitable is left).");
-			Mode = Config.Bind("General", "Pick", PickMode.SoonestToSpoil, "Which suitable item is used first. SoonestToSpoil, Happiest (the one that lifts your mood most) or Unhappiest (the one that makes you feel worst). Also changeable in the inventory screen.");
+			Mode = Config.Bind("General", "Pick", PickMode.SoonestToSpoil, "Which suitable item is used first. SoonestToSpoil, Happiest (the one that lifts your mood most), Unhappiest (the one that makes you feel worst) or KeepLevel (keeps your expectation level where it is, and uses items that lower it only when there is nothing else). Also changeable in the inventory screen.");
 			Goal = Config.Bind("Expectations", "Goal", ExpectGoal.Off, "Off = no goal. Raise = use the items that push your expectation level up the most (the nicest food, drink and things) until it is at its maximum (the MAX_EXPECTATIONS achievement). Lower = use the ones that push it down the most (the worst ones) until it is at its minimum (MIN_EXPECTATIONS). Overrides Pick while the goal is not reached. Also changeable in the inventory screen.");
 			GoalExtra = Config.Bind("Expectations", "UseExtraItems", true, "While a goal is set and not reached, also use goal items when a bar has room, not only at its limit (see TopUpBelow). Each item only moves the expectation level a little, so this is what makes the goal reachable. Off = the goal only changes which item is picked.");
 			GoalExtraBelow = Config.Bind("Expectations", "TopUpBelow", 85f, new ConfigDescription("With a goal set, satiety, hydration, rest and cleanliness are topped up whenever they are at or below this value (never past 100 if NeverOverfillNeeds is on).", new AcceptableValueRange<float>(0f, 100f)));
@@ -228,9 +229,10 @@ namespace AutoConsumeMod
 						best = FindBest(items, n, healing.Value);
 						if (best == null) return true;   // it is in the inventory now; the next check picks it up
 					}
+					// Keep level does the same when the item at hand would lower the expectation level and a happier one is stored away.
 					// Happiest / Raise: do not use the item at hand when a happier one waits in the backpack or the bank. Fetch that one
 					// into the inventory instead (the next check uses it). Only for a real need, like the other fetches.
-					if (best != null && WantsHappiest() && AtLimit(n, ps))
+					if (best != null && AtLimit(n, ps) && (WantsHappiest() || (Keeping() && Lowers(best))))
 					{
 						bool fetched = FetchFrom(PackOrNull(), packCooldown, "the backpack", n, healing.Value, best)
 							|| (UseBank.Value && FetchFrom(BankOrNull(), bankCooldown, "the bank", n, healing.Value, best));
@@ -295,9 +297,17 @@ namespace AutoConsumeMod
 			catch (Exception) { return false; }
 		}
 
+		/// <summary>True when the Keep level pick decides. An Expectations goal that is not reached yet wins over it.</summary>
+		private static bool Keeping()
+		{
+			return Mode.Value == PickMode.KeepLevel && !GoalActive();
+		}
+
 		/// <summary>True while the pick should lean on mood: Happiest mode, or the Expectations goal Raise.</summary>
 		private static bool WantsHappiest()
 		{
+			// Keep level may use any item as a last resort, so nothing is ruled out, even after a Raise goal is reached.
+			if (Keeping()) return false;
 			// The Lower goal needs the unhappy items, so it wins over a Happiest pick setting until it is reached.
 			if (Goal.Value == ExpectGoal.Lower && !GoalReached()) return false;
 			return Mode.Value == PickMode.Happiest || Goal.Value == ExpectGoal.Raise;
@@ -620,6 +630,18 @@ namespace AutoConsumeMod
 				case PickMode.Unhappiest:
 					if (Math.Abs(a.Mental - b.Mental) > 0.001f) return a.Mental > b.Mental;
 					break;
+				case PickMode.KeepLevel:
+					// First anything that does not lower the expectation level; lowering items are the last resort.
+					bool aLowers = Lowers(a), bLowers = Lowers(b);
+					if (aLowers != bLowers) return bLowers;
+					if (Math.Abs(a.Mental - b.Mental) > 0.001f)
+					{
+						// Among lowering items the nicest does the least damage. For a low mood, the nicest helps most.
+						if (aLowers || picking == "Mood") return a.Mental < b.Mental;
+						// Otherwise take the plainest item that still holds the level, and save the nicer ones for later.
+						return a.Mental > b.Mental;
+					}
+					break;
 				case PickMode.Cheapest:
 					if (a.Value != b.Value) return a.Value < b.Value;
 					break;
@@ -850,6 +872,9 @@ namespace AutoConsumeMod
 			for (int i = 0; i < names2.Length; i++)
 				if (GUILayout.Button(names2[i], (int)Mode.Value == i + 3 ? sTabOn : sTab) && (int)Mode.Value != i + 3) Mode.Value = (PickMode)(i + 3);
 			GUILayout.EndHorizontal();
+			if (GUILayout.Button("KEEP EXPECTATIONS", Mode.Value == PickMode.KeepLevel ? sTabOn : sTab)) Mode.Value = PickMode.KeepLevel;
+			if (Mode.Value == PickMode.KeepLevel)
+				GUILayout.Label(GoalActive() ? "The goal below wins until it is reached." : "Lowering items only if nothing else.", sValue);
 			if (!string.IsNullOrEmpty(NeverUse.Value) || !string.IsNullOrEmpty(UseFirst.Value))
 				GUILayout.Label("Lists (config): never " + Count(NeverUse.Value) + ", first " + Count(UseFirst.Value), sValue);
 

@@ -55,6 +55,7 @@ Change it any time in the panel:
 [*][b]Spoils first[/b]: the item with the least time left. Good for not wasting food.
 [*][b]Happiest[/b]: the item that lifts your mood most.
 [*][b]Unhappiest[/b]: the item that makes you feel worst.
+[*][b]Keep expectations[/b]: items that hold your expectation level where it is. Items that lower it are only used when there is nothing else.
 [/list]
 
 [size=4][b]Safe by default[/b][/size]
