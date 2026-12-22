@@ -25,6 +25,10 @@ A BepInEx 6 mod for Obenseuer that uses food, drinks, coffee, hygiene items, cig
 - **Safety:** never beer for hunger or a cigarette for tiredness, never sleeping pills, laxatives or radioactive items. Items that take health or cause bleeding are only used while you also carry something that gives health (can be switched off). It will not eat or drink something that would push you into an urgent toilet need.
 - It pauses while a menu is open, while you sleep and while an item animation plays.
 
+## Food variety
+
+The game lifts your mood less each time you repeat a food. With **Food variety restores mood** (on by default), eating one food also wears that penalty off your other foods, so varying your meals brings the mood back faster. It works for food you eat by hand too. `Strength` under `[Variety]` sets how much.
+
 ## Settings in game
 
 Open the inventory: the **Auto Consume** button is at the bottom left. The panel has the automatic switch, the item order, a switch and a limit slider for every need (a mark on the slider shows where the bar is now) and a **Check now** button.

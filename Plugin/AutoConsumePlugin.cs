@@ -56,6 +56,10 @@ namespace AutoConsumeMod
 		internal static ConfigEntry<bool> NoOverfill, AutoOn, HarmfulIfHealing, UseStolen, StolenUnwitnessed, Notify, ShowPanel, UseBank;
 		internal static ConfigEntry<KeyboardShortcut> Hotkey;
 		internal static ConfigEntry<PickMode> Mode;
+		internal static ConfigEntry<bool> Variety;
+		internal static ConfigEntry<float> VarietyStrength;
+		private static BepInEx.Logging.ManualLogSource log;
+		internal static void Warn(string text) { if (log != null) log.LogWarning(text); }
 		internal static ConfigEntry<ExpectGoal> Goal;
 		internal static ConfigEntry<bool> GoalExtra;
 		internal static ConfigEntry<float> GoalExtraBelow;
@@ -70,6 +74,7 @@ namespace AutoConsumeMod
 
 		private void Awake()
 		{
+			log = Logger;
 			Instance = this;
 			AutoOn = Config.Bind("General", "AutoConsume", true, "Check your needs on its own every few seconds. Off = only the hotkey uses items.");
 			Hotkey = Config.Bind("General", "Hotkey", new KeyboardShortcut(KeyCode.F9, KeyCode.LeftShift), "Check your needs right now and keep going until every need over its limit is served (or nothing suitable is left).");
@@ -81,6 +86,9 @@ namespace AutoConsumeMod
 			HarmfulIfHealing = Config.Bind("Safety", "HarmfulIfHealingAvailable", true, "Items that take health or cause bleeding are only used when the inventory or backpack also holds an item that gives health. Off = they are never used.");
 			UseStolen = Config.Bind("Safety", "UseStolenItems", true, "Use items that belong to somebody else (stolen goods in your inventory or backpack). Off = they are never used.");
 			StolenUnwitnessed = Config.Bind("Safety", "StolenOnlyWhenUnwitnessed", true, "Using stolen goods in front of a witness is a crime, so stolen items are only used while nobody can see you. Off = they are used even when seen.");
+			Variety = Config.Bind("Variety", "FoodVariety", true, "Eating a food makes the game's \"used recently\" mood penalty wear off the other foods, so varying what you eat brings the mood back faster. Applies to food eaten by hand too.");
+			VarietyStrength = Config.Bind("Variety", "Strength", 0.5f, new ConfigDescription("How much the other foods recover per meal. 1 = as much as the meal adds to the eaten food, 0.5 = half of that.", new AcceptableValueRange<float>(0f, 2f)));
+			try { Harmony.CreateAndPatchAll(typeof(FoodVariety)); } catch (Exception e) { Logger.LogWarning("Food variety patch: " + e.Message); }
 			UseBank = Config.Bind("Bank", "UseBankInventory", true, "When nothing suitable is in your inventory or backpack, take one item from the Bank Inventory mod's bank and use it. Needs the Bank Inventory mod; does nothing without it. Your own items are always used first.");
 			NoOverfill = Config.Bind("Safety", "NeverOverfillNeeds", true, "Never use an item that would push a need bar over 100 (satiety, hydration, rest or cleanliness): eating or drinking past 100 fills your bladder and bowels instead. Off = the item may waste part of its effect.");
 			PreferEnergy = Config.Bind("Energy", "PreferEnergyFoodAndDrinks", true, "When your rest bar is at or below PreferEnergyBelow, food and drinks that also give rest (coffee, energy drinks...) are picked first for hunger and thirst, the most rest first.");
@@ -858,6 +866,7 @@ namespace AutoConsumeMod
 			scroll = GUILayout.BeginScrollView(scroll, false, false, GUIStyle.none, GUIStyle.none);
 			AutoOn.Value = Check("Automatic - every " + Interval.Value.ToString("0.#") + " s", AutoOn.Value);
 			HarmfulIfHealing.Value = Check("Harmful items only with healing", HarmfulIfHealing.Value);
+			Variety.Value = Check("Food variety restores mood", Variety.Value);
 
 			GUILayout.Space(8f);
 			GUILayout.Label("USE FIRST", sHead);

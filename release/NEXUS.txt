@@ -58,6 +58,9 @@ Change it any time in the panel:
 [*][b]Keep expectations[/b]: items that hold your expectation level where it is. Items that lower it are only used when there is nothing else.
 [/list]
 
+[size=4][b]Food variety[/b][/size]
+The game lifts your mood less each time you repeat a food. Now eating one food also wears that penalty off your other foods, so varying your meals brings the mood back faster. Works for food eaten by hand too, and can be switched off in the panel.
+
 [size=4][b]Safe by default[/b][/size]
 [list]
 [*]No beer for hunger, no cigarette for tiredness: alcohol, nicotine and mushrooms are only used for their own craving.
