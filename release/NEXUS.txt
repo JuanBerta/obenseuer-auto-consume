@@ -59,7 +59,7 @@ Change it any time in the panel:
 [/list]
 
 [size=4][b]Food variety[/b][/size]
-The game lifts your mood less each time you repeat a food. Now eating one food also wears that penalty off your other foods, so varying your meals brings the mood back faster. Works for food eaten by hand too, and can be switched off in the panel.
+The game lifts your mood less each time you repeat a food or drink. Now eating or drinking one thing also wears that penalty off your other foods and drinks, so variety brings the mood back faster. Works for things consumed by hand too, and can be switched off in the panel.
 
 [size=4][b]Safe by default[/b][/size]
 [list]

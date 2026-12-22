@@ -1,7 +1,7 @@
 ﻿# Changelog
 
 ## 1.5.0
-- New: food variety. Eating a food now makes the recently-used mood penalty wear off your other foods, so eating different things brings the mood back faster. Works for food eaten by hand too. Switch it off in the panel; set how strong it is with Variety > Strength in the config.
+- New: food variety. Eating or drinking something now makes the recently-used mood penalty wear off your other foods and drinks, so variety brings the mood back faster. Works for things consumed by hand too. Switch it off in the panel; set how strong it is with Variety > Strength in the config.
 - New pick mode: Keep expectations. It uses items that hold your expectation level where it is, taking the plainest one that does so to save the nicer ones. Items that lower it (and unhappy items) are only used when there is nothing else, after looking in the backpack and the bank.
 
 ## 1.4.1

@@ -27,7 +27,7 @@ A BepInEx 6 mod for Obenseuer that uses food, drinks, coffee, hygiene items, cig
 
 ## Food variety
 
-The game lifts your mood less each time you repeat a food. With **Food variety restores mood** (on by default), eating one food also wears that penalty off your other foods, so varying your meals brings the mood back faster. It works for food you eat by hand too. `Strength` under `[Variety]` sets how much.
+The game lifts your mood less each time you repeat a food or drink. With **Food variety restores mood** (on by default), eating or drinking one thing also wears that penalty off your other foods and drinks, so variety brings the mood back faster. It works for things you consume by hand too. `Strength` under `[Variety]` sets how much.
 
 ## Settings in game
 
