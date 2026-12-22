@@ -1,5 +1,9 @@
 ﻿# Changelog
 
+## 1.4.1
+- Expectations goal Lower now works with Pick set to Happiest: the goal wins, so unhappy items are used.
+- Expectations goal Raise (with "Also top up before the limit" on) now uses nice mood items even while you feel fine. Before, they were only used when you were depressed. This goes through nice items faster; switch the Mood need off to keep them.
+
 ## 1.4.0
 - Pick Happiest and the Expectations goal Raise now wait for the best option: if a happier item is in the backpack or the bank, it is fetched into the inventory and used instead of a worse one you are carrying (only when the need is at its limit).
 - With Happiest or Raise, items that make you unhappy (rated "bad" or worse in the game's tooltip) are never used, and with Raise neither are items that would lower your expectation level. Change the pick mode to use them. This applies to the inventory, the backpack and the bank.

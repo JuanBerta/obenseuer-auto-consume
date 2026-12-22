@@ -40,7 +40,7 @@ namespace AutoConsumeMod
 	/// the one that spoils first, the one that makes you happiest, or the one that makes you feel worst.
 	/// Items that hurt (take health, cause bleeding) are only used while the inventory also holds something that heals.
 	/// </summary>
-	[BepInPlugin("JuanBerta.Obenseuer.AutoConsume", "Auto Consume", "1.4.0")]
+	[BepInPlugin("JuanBerta.Obenseuer.AutoConsume", "Auto Consume", "1.4.1")]
 	public class AutoConsumePlugin : BaseUnityPlugin
 	{
 		internal sealed class Need
@@ -243,6 +243,8 @@ namespace AutoConsumeMod
 					if (best == null) continue;
 					// A top-up before the real limit is only worth it when this item moves the expectation level the way the goal wants.
 					if (!AtLimit(n, ps) && !Pulls(best)) continue;
+					// Mood items are not consumed just to drift back to the neutral 50: only when their own target is above it.
+					if (n.Id == "Mood" && !AtLimit(n, ps) && !LiftsAboveNeutral(best)) continue;
 					Use(best, n);
 					return true;
 				}
@@ -255,6 +257,9 @@ namespace AutoConsumeMod
 		{
 			if (exhausted && n.Id == "Tiredness") return true;
 			float v = n.Value(ps);
+			// Raise: nice "mood" items also count while you feel fine, otherwise the Mood need only fires when you are
+			// depressed. RunOnce still checks that the item really pulls the expectation level up.
+			if (n.Id == "Mood" && GoalActive() && GoalExtra.Value && Goal.Value == ExpectGoal.Raise) return true;
 			if (n.Craving) return v >= n.Limit.Value;
 			float limit = n.Limit.Value;
 			if (GoalActive() && GoalExtra.Value && n.Id != "Bladder") limit = Math.Max(limit, GoalExtraBelow.Value);
@@ -282,9 +287,19 @@ namespace AutoConsumeMod
 			catch (Exception) { return false; }
 		}
 
+		/// <summary>The item itself is still nice: its mood number without your expectation offset is below zero. An item you
+		/// have used too often is neutral (zero) and only pulls toward 50.</summary>
+		private static bool LiftsAboveNeutral(Cand c)
+		{
+			try { return c.Mental - PlayerStatsMentalHealth.expectationOffset < -0.015f; }
+			catch (Exception) { return false; }
+		}
+
 		/// <summary>True while the pick should lean on mood: Happiest mode, or the Expectations goal Raise.</summary>
 		private static bool WantsHappiest()
 		{
+			// The Lower goal needs the unhappy items, so it wins over a Happiest pick setting until it is reached.
+			if (Goal.Value == ExpectGoal.Lower && !GoalReached()) return false;
 			return Mode.Value == PickMode.Happiest || Goal.Value == ExpectGoal.Raise;
 		}
 
